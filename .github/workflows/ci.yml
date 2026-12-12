@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+  pull_request:
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # test/run.sh reads the pinned upstream commit from git
+      - run: sh test/run.sh
+
+  esp32c6:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.5.6
+      # the image leaves the runner with almost no free disk: the preinstalled toolchains the build does not need
+      # are mounted so that the first step can delete them
+      volumes:
+        - /usr/local/lib/android:/host/android
+        - /usr/share/dotnet:/host/dotnet
+        - /opt/ghc:/host/ghc
+    steps:
+      - run: rm -rf /host/android/* /host/dotnet/* /host/ghc/* && df -h /
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: . $IDF_PATH/export.sh && sh test_apps/build.sh

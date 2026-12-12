@@ -1,0 +1,6 @@
+{"baseline": "ref",
+ "conditions": [
+   {"name": "ref",      "encode": 0, "decode": 0, "octets": 120},
+   {"name": "fast_enc", "encode": 1, "decode": 0, "octets": 120},
+   {"name": "fast_dec", "encode": 0, "decode": 1, "octets": 120},
+   {"name": "fast",     "encode": 1, "decode": 1, "octets": 120}]}

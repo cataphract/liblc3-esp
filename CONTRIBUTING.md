@@ -1,28 +1,28 @@
-# How to Contribute
+# Contributing
 
-We'd love to accept your patches and contributions to this project. There are
-just a few small guidelines you need to follow.
+Bug reports and patches are welcome. Before a pull request run `sh test/run.sh` and, with ESP-IDF 5.5.6 loaded,
+`sh test_apps/build.sh`. Keep changes to files under `liblc3/` small and say in the description which upstream
+hunks you touch. Fixes that belong to upstream liblc3 should also go to google/liblc3.
 
-## Contributor License Agreement
+## Updating liblc3 (maintainers)
 
-Contributions to this project must be accompanied by a Contributor License
-Agreement. You (or your employer) retain the copyright to your contribution;
-this simply gives us permission to use and redistribute your contributions as
-part of the project. Head over to <https://cla.developers.google.com/> to see
-your current agreements on file or to sign a new one.
+Branches: `main` mirrors upstream `main`; `master` is ours. Merge a release commit or tag, never the tip of `main`.
 
-You generally only need to submit a CLA once, so if you've already submitted one
-(even if it was for a different project), you probably don't need to do it
-again.
+```
+git remote add upstream https://github.com/google/liblc3.git      # once
+git fetch upstream --tags
+git checkout main && git merge --ff-only upstream/main && git push origin main     # or "Sync fork" on GitHub
+git checkout master
+git merge -X subtree=liblc3 vX.Y.Z -m "Merge liblc3 vX.Y.Z into liblc3/"
+```
 
-## Code Reviews
+Resolve conflicts using the lists of changed upstream code in docs/fast-encoder.md and docs/fast-decoder.md. Then:
 
-All submissions, including submissions by project members, require review. We
-use GitHub pull requests for this purpose. Consult
-[GitHub Help](https://help.github.com/articles/about-pull-requests/) for more
-information on using pull requests.
-
-## Community Guidelines
-
-This project follows [Google's Open Source Community
-Guidelines](https://opensource.google/conduct/).
+1. Set `UPSTREAM_BASE` in `test/run.sh` to the full commit hash of the release.
+2. `sh test/run.sh` and `sh test_apps/build.sh` must both pass. Fix `linker.lf.in` if upstream renamed a function.
+3. Set `version` in `idf_component.yml` to `X.Y.Z~N`, add its entry to CHANGELOG.md, and update the base commit and
+   the modified files in NOTICE.
+4. Commit, tag and push `master` and the tag. Git refuses `~` in a tag name, so version `X.Y.Z~N` is tagged `vX.Y.Z-N`
+   (for `1.1.3~1`: `v1.1.3-1`). Pushing that tag runs `.github/workflows/release.yml`, which checks that the tag and
+   `idf_component.yml` agree and uploads the component to the ESP Component Registry with OIDC (the repository and the
+   workflow must be a Trusted Uploader of the component on components.espressif.com).

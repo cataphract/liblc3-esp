@@ -1,0 +1,42 @@
+version: "1.1.3~1"
+description: liblc3 (Low Complexity Communication Codec) with a fast integer encoder and decoder for chips without an FPU
+url: https://github.com/cataphract/liblc3-esp
+license: Apache-2.0
+dependencies:
+  idf: ">=5.5"
+# Kept out of the registry package. Each directory is listed twice because the upload action runs Python 3.12, where
+# "dir/**" alone matches nothing (Python 3.13 and later match it): "dir/**/*" covers 3.12.
+files:
+  exclude:
+    - ".github/**"
+    - ".github/**/*"
+    - "test/**"
+    - "test/**/*"
+    - "test_apps/**"
+    - "test_apps/**/*"
+    - "liblc3/.github/**"
+    - "liblc3/.github/**/*"
+    - "liblc3/conformance/**"
+    - "liblc3/conformance/**/*"
+    - "liblc3/fuzz/**"
+    - "liblc3/fuzz/**/*"
+    - "liblc3/python/**"
+    - "liblc3/python/**/*"
+    - "liblc3/tables/**"
+    - "liblc3/tables/**/*"
+    - "liblc3/test/**"
+    - "liblc3/test/**/*"
+    - "liblc3/tools/**"
+    - "liblc3/tools/**/*"
+    - "liblc3/wasm/**"
+    - "liblc3/wasm/**/*"
+    - "liblc3/zephyr/**"
+    - "liblc3/zephyr/**/*"
+    - "liblc3/.gitattributes"
+    - "liblc3/.gitignore"
+    - "liblc3/Makefile"
+    - "liblc3/meson.build"
+    - "liblc3/meson_options.txt"
+    - "liblc3/pyproject.toml"
+    - "liblc3/src/makefile.mk"
+    - "liblc3/src/meson.build"
