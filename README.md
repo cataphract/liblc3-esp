@@ -1,181 +1,144 @@
-# Low Complexity Communication Codec (LC3)
+# liblc3-esp
 
-LC3 and LC3 Plus are audio codecs designed for low-latency audio transport.
+[liblc3](https://github.com/google/liblc3) (LC3 / LC3 Plus codec, Apache-2.0)
+as an ESP-IDF component, with a fast integer encoder and decoder for chips
+without an FPU. Verified on the ESP32-C6 only; other chips are untested. The
+upstream tree is under `liblc3/` (base v1.1.3, `96a3af0`); our changes are
+listed in [NOTICE](NOTICE).
 
-- LC3 is specified by [_the Bluetooth Special Interset Group for the LE Audio
-  protocol_](https://www.bluetooth.org/DocMan/handlers/DownloadDoc.ashx?doc_id=502107&vId=542963)
+## Use
 
-- LC3 Plus is defined by [_ETSI TS 103 634_](https://www.etsi.org/deliver/etsi_ts/103600_103699/103634/01.04.01_60/ts_103634v010401p.pdf)
-
-In addition to LC3, following features of LC3 Plus are proposed:
-- Frame duration of 2.5 and 5ms.
-- High-Resolution mode, 48 KHz, and 96 kHz sampling rates.
-
-## Overview
-
-The directory layout is as follows :
-- include:      Library interface
-- src:          Source files
-- tools:        Standalone encoder/decoder tools
-- python:       Python wrapper
-- test:         Unit testing framework
-- fuzz:         Roundtrip fuzz testing harness
-- build:        Building outputs
-- bin:          Compilation output
-
-## How to build
-
-The default toolchain used is GCC. Invoke `make` to build the library.
+Add the component with the ESP Component Manager; `--git-ref` is a tag or a
+full commit hash of this repository:
 
 ```sh
-$ make -j
+idf.py add-dependency --git https://github.com/cataphract/liblc3-esp.git --git-ref <tag or commit> lc3
 ```
 
-Compiled library `liblc3.so` will be found in `bin` directory.
+This writes the dependency to `main/idf_component.yml` (`--path` selects
+another component); written by hand:
 
-LC3 Plus features can be selectively disabled :
-- `LC3_PLUS=0` disable the support of 2.5ms and 5ms frame durations.
-- `LC3_PLUS_HR=0` turns off the support of the High-Resolution mode.
-
-Only Bluetooth LC3 features will be included using the following command:
-
-```sh
-$ make LC3_PLUS=0 LC3_PLUS_HR=0 -j
+```yaml
+dependencies:
+  lc3:
+    git: https://github.com/cataphract/liblc3-esp.git
+    version: <tag or commit>
 ```
 
-#### Cross compilation
+The component that calls the codec lists `lc3` in its `REQUIRES` (or
+`PRIV_REQUIRES`):
 
-The cc, as, ld and ar can be selected with respective Makefile variables `CC`,
-`AS`, `LD` and `AR`. The `AS` and `LD` selections are optionnal, and fallback
-to `CC` selection when not defined.
-
-The `LIBC` must be set to `bionic` for android cross-compilation. This switch
-prevent link with `pthread` and `rt` libraries, that is included in the
-bionic libc.
-
-Following example build for android, using NDK toolset.
-
-```sh
-$ make -j CC=path_to_android_ndk_prebuilt/toolchain-prefix-clang LIBC=bionic
+```cmake
+idf_component_register(SRCS "main.c" REQUIRES lc3)
 ```
 
-Compiled library will be found in `bin` directory.
+Enable `CONFIG_LC3_ENCODER` and/or `CONFIG_LC3_DECODER` and use the API of
+`lc3.h`. The fast encoder and decoder are the default; the two switches of
+`include/lc3_fast.h`, read at setup, select the reference code instead. The
+setup calls return NULL for a configuration the selected path does not serve;
+there is no fallback.
 
-#### Web Assembly (WASM)
+| switch | 1 (default) | 0 |
+| --- | --- | --- |
+| `lc3_fast_encode` | integer encoder: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded rate; no LTPF, no TNS | upstream encoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
+| `lc3_fast_decode` | integer decoder: 7.5 and 10 ms frames, PCM rate equal to the coded rate | upstream decoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
 
-Web assembly compilation is supported using LLVM WebAssembly backend.
-Installation of LLVM compiler and linker is needed:
+Encoders share static scratch: `lc3_encode()` calls must not run concurrently.
+Decoders share no per-frame state.
 
-```sh
-# apt install clang lld
-```
+The fast paths show no measurable quality loss against the reference (0.01 ODG
+is within noise). Test set: 22 items of 20 s of EBU SQAM and Creative Commons
+music, PEAQ basic ODG from GstPEAQ.
 
-The webasm object is compiled using:
-```sh
-$ make CC="clang --target=wasm32"
-```
+Encoder (streams decoded by the reference decoder, 48 kHz; the streams carry no
+LTPF and no TNS). ODG, mean over the items (worst item):
 
-## Tools
+| frame, bytes per channel | reference encoder | fast encoder |
+| --- | --- | --- |
+| 10 ms, 120 B | -0.222 (-0.718) | -0.222 (-0.702) |
+| 7.5 ms, 90 B | -0.269 (-0.775) | -0.259 (-0.747) |
 
-Tools can be all compiled, while invoking `make` as follows :
+Decoder (decoding the reference encoder's streams to 16-bit PCM):
 
-```sh
-$ make tools
-```
+| condition | ODG reference decoder | ODG fast decoder | SNR fast vs reference, mean / worst item | max deviation |
+| --- | --- | --- | --- | --- |
+| 48 kHz stereo, 120 B | -0.222 | -0.222 | 85.3 / 75.0 dB | 6 LSB |
+| 16 kHz mono, 40 B | -2.359 | -2.357 | 85.2 / 74.3 dB | 1 LSB |
 
-The standalone encoder `elc3` take a `wave` file as input and encode it
-according given parameter. The LC3 binary file format used is the non
-standard format described by the reference encoder / decoder tools.
-The standalone decoder `dlc3` do the inverse operation.
+Details and measurement methods: [docs/fast-encoder.md](docs/fast-encoder.md),
+[docs/fast-decoder.md](docs/fast-decoder.md).
 
-Refer to `elc3 -h` or `dlc3 -h` for options.
+## Performance and comparison with esp_audio_codec
 
-Note that `elc3` output bitstream to standard output when output file is
-omitted. On the other side `dlc3` read from standard input when input output
-file are omitted.
-In such way you can easly test encoding / decoding loop with :
+Espressif has a binary-only `esp_audio_codec` 2.7.0 against which this
+component was compared, in both placements of our per-frame code
+(`CONFIG_LC3_ENCODER_HOT_IN_IRAM`, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, see Build
+options). Details and measurement methods:
+[docs/esp-audio-codec.md](docs/esp-audio-codec.md).
 
-```sh
-$ alias elc3="LD_LIBRARY_PATH=`pwd`/bin `pwd`/bin/elc3"
-$ alias dlc3="LD_LIBRARY_PATH=`pwd`/bin `pwd`/bin/dlc3"
-$ elc3 <in.wav> -b <bitrate> | dlc3 > <out.wav>
-```
+* Quality: same encoder quality (ODG -0.222 against -0.225). The decoder has no
+  full-scale errors; Espressif's has them on 3 of 22 items.
+* CPU: 6 to 7 times fewer encoder cycles and half the decoder cycles.
+* Flash: 29 % (encoder) and 18 % (decoder) smaller image.
+* RAM: more internal RAM than Espressif's in every configuration.
 
-Adding Linux `aplay` tools, you will be able to instant hear the result :
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, 10 ms frames. CPU: cycle counter
+around the calls for all channels of a frame, interrupts off, no radio, median
+frame of music (48 kHz) or speech (16 kHz), in % of the frame duration. RAM:
+total internal RAM per role (static of the library + heap per instance +
+one-time tables + stack in the call), measured with heap counters and wrapped
+allocators.
 
-```sh
-$ alias elc3="LD_LIBRARY_PATH=`pwd`/bin `pwd`/bin/elc3"
-$ alias dlc3="LD_LIBRARY_PATH=`pwd`/bin `pwd`/bin/dlc3"
-$ elc3 <in.wav> -b <bitrate> | dlc3 | aplay -D pipewire
-```
+Encoder:
+
+| | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
+| --- | --- | --- | --- | --- | --- | --- |
+| esp_audio_codec 2.7.0 | flash | 100.6 kB | 143 % (not real time) | 41.6 % | 12.7 kB | 6.8 kB |
+| liblc3-esp | IRAM (default) | 71.3 kB | 24.3 % | 5.9 % | 54.8 kB | 41.7 kB |
+| liblc3-esp | flash | 71.3 kB | 31.8 % | 7.2 % | 28.8 kB | 15.7 kB |
+
+Decoder:
+
+| | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
+| --- | --- | --- | --- | --- | --- | --- |
+| esp_audio_codec 2.7.0 | flash | 82.0 kB | 30.3 % | 4.9 % | 15.2 kB | 7.1 kB |
+| liblc3-esp | flash (default) | 66.9 kB | 14.9 % | 3.0 % | 32.6 kB | 10.5 kB |
+| liblc3-esp | IRAM | 66.9 kB | 14.9 % | 3.0 % | 43.5 kB | 21.4 kB |
+
+liblc3-esp CPU figures are those of
+[docs/iram-options.md](docs/iram-options.md); `docs/esp-audio-codec.md` gives
+24.2 % for the default encoder at 48 kHz stereo, from another run. The decoder
+RAM at 16 kHz with the IRAM option is the sum of the measured parts. Flash
+image: code, read-only data and initialised data of the role, from a link of
+the library objects with `--gc-sections` (method in
+[docs/esp-audio-codec.md](docs/esp-audio-codec.md)); code placed in IRAM is
+stored in flash too, so the placement does not change it.
+
+## Build options
+
+| Kconfig option | default | effect |
+| --- | --- | --- |
+| `CONFIG_LC3_ENCODER`, `CONFIG_LC3_DECODER` | n | build the encoder / decoder API; without one, its functions are not defined and only its code leaves the image |
+| `CONFIG_LC3_REFERENCE_PATHS` | n | add the float reference encoder and decoder (for tests); without it only the fast paths are built |
+| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code and arithmetic-coder tables in internal RAM, +26.0 kB (`linker.lf.in`) |
+| `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +10.9 kB (`linker_dec.lf.in`) |
+
+A component that uses the codec selects what it needs (`select LC3_ENCODER`,
+...). In a plain host build the macros `LC3_ENCODER` and `LC3_DECODER` default
+to 1 and `LC3_REFERENCE_PATHS` to 0.
+
+Timings for 7.5 ms frames and the worst frame:
+[docs/iram-options.md](docs/iram-options.md).
 
 ## Test
 
-A python implementation of the encoder is provided in `test` diretory.
-The C implementation is unitary validated against this implementation and
-intermediate values given in Appendix C of the LC3 specification.
-
-#### Prerequisite
-
-```sh
-# apt install python3 python3-dev python3-pip
-$ pip3 install scipy numpy
+```
+sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
+                        # with upstream, and test/noref.sh (build without the reference paths)
+sh test_apps/build.sh   # ESP-IDF 5.5.6: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
 ```
 
-#### Running test suite
+## License
 
-```sh
-$ make test
-```
-
-## Fuzzing
-
-Roundtrip fuzz testing harness is available in `fuzz` directory.
-LLVM `clang` and `clang++` compilers are needed to run fuzzing.
-
-The encoder and decoder fuzzers can be run, for 1 million iterations, using
-target respectively `dfuzz` and `efuzz`. The `fuzz` target runs both.
-
-```sh
-$ make efuzz    # Run encoder fuzzer for 1M iteration
-$ make dfuzz    # Run decoder fuzzer for 1M iteration
-$ make fuzz -j  # Run encoder and decoder fuzzers in parallel
-```
-
-## Qualification / Conformance
-
-The implementation is qualified under the [_QDID 194161_](https://launchstudio.bluetooth.com/ListingDetails/160904) as part of Google Fluoride 1.5.
-
-The conformance reports can be found [here](conformance/README.md)
-
-## Listening Test
-
-The codec was [_here_](https://hydrogenaud.io/index.php/topic,122575.0.html)
-subjectively evaluated in a blind listening test.
-
-
-## Meson build system
-
-Meson build system is also available to build and install lc3 codec in Linux
-environment.
-
-```sh
-$ meson setup build
-$ cd build && meson install
-```
-
-## Python wrapper
-
-A python wrapper, installed as follows, is available in the `python` directory.
-
-```sh
-$ python3 -m pip install .
-```
-
-Decoding and encoding tools are provided in `python/tools`, like C tools,
-you can easly test encoding / decoding loop with :
-
-```sh
-$ python3 ./python/tools/encoder.py <in.wav> --bitrate <bitrate> | \
-  python3 ./python/tools/decoder.py > <out.wav>
-```
+Apache-2.0. liblc3 is Copyright 2022 Google LLC; our changes are marked in the
+files and listed in [NOTICE](NOTICE).

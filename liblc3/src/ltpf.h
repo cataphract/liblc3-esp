@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: declaration of the integer LTPF synthesis for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -99,6 +100,14 @@ void lc3_ltpf_get_data(lc3_bits_t *bits, lc3_ltpf_data_t *data);
 void lc3_ltpf_synthesize(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     lc3_ltpf_synthesis_t *ltpf, const lc3_ltpf_data_t *data,
     const float *xr, float *x);
+
+
+/**
+ * The same on int32 samples in Q10 (fast decoder)
+ */
+void lc3_ltpf_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    lc3_ltpf_synthesis_t *ltpf, const lc3_ltpf_data_t *data,
+    const int32_t *xr, int32_t *x);
 
 
 #endif /* __LC3_LTPF_H */

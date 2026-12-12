@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: integer TNS synthesis for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -507,4 +508,70 @@ int lc3_tns_get_data(lc3_bits_t *bits,
     }
 
     return 0;
+}
+
+
+/* ----------------------------------------------------------------------------
+ *  Integer synthesis (fast decoder, lc3_fast_decode 1)
+ * -------------------------------------------------------------------------- */
+
+/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
+static inline int32_t tns_mulh(int32_t a, int32_t b)
+{
+    return (int32_t)(((int64_t)a * b) >> 32);
+}
+
+/**
+ * TNS synthesis on int32 coefficients, as lc3_tns_synthesize(): the same
+ * lattice with the reflection coefficients of the table in Q15 (exact), each
+ * product a * rc computed as one mulh with rc in Q31, times 2. The caller
+ * keeps the filtered coefficients below 2^24, so the filter has 7 bits of
+ * headroom.
+ */
+void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
+    const struct lc3_tns_data *data, int32_t *x)
+{
+    static const int16_t q_inv[] = {
+        0x0000, 0x1785, 0x2e3d, 0x4362,
+        0x563c, 0x6625, 0x7295, 0x7b1d, 0x7f74,
+    };
+
+    int nfilters = 1 + (dt >= LC3_DT_5M && bw >= LC3_BANDWIDTH_SWB);
+    int nf = lc3_ne(dt, (enum lc3_srate)LC3_MIN(bw, LC3_BANDWIDTH_FB))
+                >> (nfilters - 1);
+    int i0, ie = 3*(1 + dt);
+
+    int32_t s[8] = { 0 };
+
+    for (int f = 0; f < nfilters; f++) {
+        int m = data->rc_order[f];
+
+        i0 = ie;
+        ie = nf * (1 + f);
+
+        if (!m)
+            continue;
+
+        int32_t rc[8];
+        for (int k = 0; k < m; k++) {
+            int r = data->rc[f][k];
+            int32_t v = (int32_t)q_inv[LC3_ABS(r)] << 16;
+            rc[k] = r < 0 ? -v : v;
+        }
+
+        for (int i = i0; i < ie; i++) {
+            int32_t xi = x[i];
+
+            xi -= tns_mulh(s[m-1], rc[m-1]) << 1;
+            for (int k = m-2; k >= 0; k--) {
+                xi -= tns_mulh(s[k], rc[k]) << 1;
+                s[k+1] = s[k] + (tns_mulh(rc[k], xi) << 1);
+            }
+            s[0] = xi;
+            x[i] = xi;
+        }
+
+        for (int k = 7; k >= m; k--)
+            s[k] = 0;
+    }
 }

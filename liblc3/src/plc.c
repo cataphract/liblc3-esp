@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: integer PLC synthesis for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -58,5 +59,31 @@ void lc3_plc_synthesize(enum lc3_dt dt, enum lc3_srate sr,
 
     plc->seed = seed;
     plc->alpha = alpha;
+    plc->count++;
+}
+
+/**
+ * Synthesis of a PLC frame on int32 coefficients (fast decoder), as
+ * lc3_plc_synthesize(), the attenuation kept in Q30 in `alpha` (1 << 30 after
+ * a good frame) instead of the float of the state
+ */
+void lc3_plc_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
+    struct lc3_plc_state *plc, int32_t *alpha, const int32_t *x, int32_t *y)
+{
+    uint16_t seed = plc->seed;
+    int32_t a = *alpha;
+    int ne = lc3_ne(dt, sr);
+
+    if (plc->count >= 4)
+        a = (int32_t)(((int64_t)a * (plc->count < 8 ? 966367642 : 912680550) + (1 << 29)) >> 30);
+
+    for (int i = 0; i < ne; i++) {
+        seed = (16831 + seed * 12821) & 0xffff;
+        int32_t v = (int32_t)(((int64_t)x[i] * a + (1 << 29)) >> 30);
+        y[i] = seed & 0x8000 ? -v : v;
+    }
+
+    plc->seed = seed;
+    *alpha = a;
     plc->count++;
 }

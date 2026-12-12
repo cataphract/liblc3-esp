@@ -1,0 +1,41 @@
+# CONFIG_LC3_ENCODER_HOT_IN_IRAM: keep the code and tables of the fast encoder that run every frame in internal RAM, so
+# that encoding does not wait on the flash cache it shares with the rest of the application. Everything else (the
+# reference float code, the setup and table-building code, the big window and twiddle tables) stays in flash. The
+# functions and tables the fast decoder shares with the encoder (fft, unquantize_fx, the arithmetic-coder tables) are
+# listed here.
+# The archive name is filled in by CMakeLists.txt (configure_file); entries are <object>:<function or table>.
+[mapping:lc3_enc_hot]
+archive: lib@COMPONENT_NAME@.a
+entries:
+    lc3:lc3_encode (noflash)
+    lc3:apply_band_gains (noflash)
+    spec:lc3_spec_analyze_fx (noflash)
+    spec:estimate_gain_fx (noflash)
+    spec:compute_nbits_fx (noflash)
+    spec:quantize_fx (noflash)
+    spec:lc3_spec_encode_fx (noflash)
+    spec:lc3_spec_put_side (noflash)
+    spec:adjust_gain (noflash)
+    bits:lc3_flush_bits (noflash)
+    bits:lc3_setup_bits (noflash)
+    bits:lc3_ac_write_renorm (noflash)
+    bits:lc3_put_bits_generic (noflash)
+    mdct_fx:fft (noflash)
+    mdct_fx:lc3_mdct_forward_fx_q4 (noflash)
+    mdct_fx:mdct_pre_fft (noflash)
+    mdct_fx:mdct_window (noflash)
+    attdet (noflash)
+    tables:lc3_spectrum_models (noflash_data)
+    tables:lc3_spectrum_lookup (noflash_data)
+    tables:lc3_spectrum_bits (noflash_data)
+    sns:lc3_sns_analyze_fx (noflash)
+    sns:scale_factors_fx (noflash)
+    sns:resolve_codebooks_fx (noflash)
+    sns:quantize_fx (noflash)
+    sns:unquantize_fx (noflash)
+    sns:band_gains_fx (noflash)
+    sns:add_pulse_fx (noflash)
+    sns:dct16_fx (noflash)
+    sns:log2_fx (noflash)
+    sns:enumerate (noflash)
+    sns:enum_mvpq (noflash)

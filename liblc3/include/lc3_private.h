@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -21,6 +22,23 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+
+/* 0 (default): only the fast integer encoder (lc3_fast_encode 1) and decoder (lc3_fast_decode 1) are compiled in;
+ * lc3_setup_encoder() and lc3_setup_decoder() return NULL for any configuration they do not serve. 1: the reference
+ * float encoder and decoder are compiled in as well (tests). See include/lc3_fast.h. */
+#ifndef LC3_REFERENCE_PATHS
+#define LC3_REFERENCE_PATHS 0
+#endif
+
+/* 1 (default): the encoder, resp. the decoder, is compiled in. 0: its API functions (lc3_*encoder*, lc3_encode,
+ * lc3_*decoder*, lc3_decode) are not defined, and the code and tables only it uses leave the image when the linker
+ * discards unused sections. */
+#ifndef LC3_ENCODER
+#define LC3_ENCODER 1
+#endif
+#ifndef LC3_DECODER
+#define LC3_DECODER 1
+#endif
 
 
 /**
@@ -121,6 +139,7 @@ struct lc3_encoder {
     lc3_spec_analysis_t spec;
 
     int xt_off, xs_off, xd_off;
+
     float x[1];
 };
 
@@ -159,6 +178,13 @@ struct lc3_decoder {
     lc3_plc_state_t plc;
 
     int xh_off, xs_off, xd_off, xg_off;
+
+    /* fast decoder (lc3_fast_decode, fixed at setup): the buffers below hold int32, the samples in Q10 and the
+     * spectrum kept for PLC as int32 times 2^fast_e; fast_alpha is the PLC attenuation in Q30 */
+    bool fast;
+    int fast_e;
+    int32_t fast_alpha;
+
     float x[1];
 };
 

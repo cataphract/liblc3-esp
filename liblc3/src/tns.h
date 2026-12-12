@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: declaration of the integer TNS synthesis for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -88,6 +89,10 @@ int lc3_tns_get_data(lc3_bits_t *bits,
  */
 void lc3_tns_synthesize(enum lc3_dt dt, enum lc3_bandwidth bw,
     const lc3_tns_data_t *data, float *x);
+
+/* The same on int32 coefficients (fast decoder): inputs below 2^22 */
+void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
+    const lc3_tns_data_t *data, int32_t *x);
 
 
 #endif /* __LC3_TNS_H */

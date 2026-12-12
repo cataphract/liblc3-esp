@@ -1,0 +1,28 @@
+# AGENTS.md
+
+ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read README.md first.
+
+## Commands
+
+* `sh test/run.sh`: host gate (gcc, git). Must pass before every commit.
+* `sh test_apps/build.sh`: esp32c6 build and IRAM check, needs ESP-IDF 5.5.6 in the environment
+  (`. $IDF_PATH/export.sh`). Must pass before every commit. Never flash from here.
+
+## Rules
+
+* Never commit to `main`: it mirrors upstream google/liblc3 `main`. Our work goes on `master`.
+* Never reformat, rename or delete upstream files under `liblc3/`. Keep edits to them minimal and grouped (append
+  code, avoid touching existing lines), so upstream merges stay small.
+* A modified upstream file gets the first line `/* Modified by cataphract, 2026: <what> */` and an entry in
+  NOTICE. Never remove upstream copyright headers.
+* `lc3_fast_encode` 0 and `lc3_fast_decode` 0 must stay bit-exact with upstream: `test/run.sh` compares bitstream
+  and PCM hashes with the pinned upstream commit.
+* No float in the per-frame code of the fast encoder and decoder; the target has no FPU.
+* The fast encoder's bitstream changes only on purpose: compare the streams of `test/encode_dump.c` before and after.
+* If a per-frame function is renamed or split, update `linker.lf.in` (encoder) or `linker_dec.lf.in` (decoder) and
+  check that `test_apps/build.sh` passes: a stale entry silently moves the function to flash.
+* C files: public functions first, then helpers. Match the style of the file you edit; do not reformat.
+* Every FreeRTOS task is created with `xTaskCreatePinnedToCore`.
+* Report measured numbers (host gate output, `idf.py size-components`, board timings with the command used), never
+  estimates. State what was verified on air and what was not.
+* Toolchain pin: ESP-IDF 5.5.6.
