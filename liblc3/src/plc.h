@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: declaration of the integer PLC synthesis for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -45,6 +46,14 @@ void lc3_plc_suspend(lc3_plc_state_t *plc);
  */
 void lc3_plc_synthesize(enum lc3_dt dt, enum lc3_srate sr,
     lc3_plc_state_t *plc, const float *x, float *y);
+
+
+/**
+ * The same on int32 coefficients (fast decoder)
+ * alpha           Attenuation in Q30, updated (1 << 30 after a good frame)
+ */
+void lc3_plc_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
+    lc3_plc_state_t *plc, int32_t *alpha, const int32_t *x, int32_t *y);
 
 
 #endif /* __LC3_PLC_H */

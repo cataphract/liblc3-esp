@@ -1,3 +1,5 @@
+/* Modified by cataphract, 2026: declarations of the integer SNS analysis for the fast encoder and of the integer SNS
+ * synthesis for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -94,5 +96,16 @@ int lc3_sns_get_data(lc3_bits_t *bits, lc3_sns_data_t *data);
 void lc3_sns_synthesize(enum lc3_dt dt, enum lc3_srate sr,
     const lc3_sns_data_t *data, const float *x, float *y);
 
+
+/* SNS analysis of the fast encoder, on the integer band energies (float e = eb / 256) with no float (see sns.c): the
+ * scale factors are kept in Q16 and the band gains returned in Q20 (gains times 2^20, limited to 2147483520) */
+void lc3_sns_analyze_fx(
+    enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    const uint64_t *eb, bool att, struct lc3_sns_data *data, int32_t *gq);
+
+/* SNS synthesis of the fast decoder, no float (see sns.c): the gain of band b, global gain g_log2 (log2, Q19)
+ * included, is 2^n[b] m[b] / 2^29 with m[b] in [2^29, 2^30] */
+void lc3_sns_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
+    const lc3_sns_data_t *data, int32_t g_log2, int8_t *n, int32_t *m);
 
 #endif /* __LC3_SNS_H */

@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: integer LTPF synthesis with Q31 filter tables for the fast decoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -961,4 +962,269 @@ void lc3_ltpf_get_data(lc3_bits_t *bits,
 {
     data->active = lc3_get_bit(bits);
     data->pitch_index = lc3_get_bits(bits, 9);
+}
+
+
+/* ----------------------------------------------------------------------------
+ *  Integer synthesis (fast decoder, lc3_fast_decode 1)
+ *
+ *  The same filter as lc3_ltpf_synthesize() on samples in Q10 (int32), with
+ *  the coefficient tables in Q31 (the float tables of tables.c times 2^31,
+ *  exact) and one mulh per product. The context keeps its coefficients and
+ *  last input samples in the float arrays of lc3_ltpf_synthesis_t, as int32.
+ * -------------------------------------------------------------------------- */
+
+static const int32_t ltpf_cden_8k_q31[4][4] = {
+    { 450714848, 1253115904, 450714848, 0, },
+    { 229779008, 1181277056, 720890112, 14385689, },
+    { 85193144, 986169408, 986169408, 85193144, },
+    { 14385689, 720890112, 1181277056, 229779008, },
+};
+static const int32_t ltpf_cnum_8k_q31[4][4] = {
+    { 1293562112, 901429696, -40446232, 0, },
+    { 1287366784, 901429696, -34250824, 0, },
+    { 1281567744, 901429696, -28451776, 0, },
+    { 1276122880, 901429696, -23006930, 0, },
+};
+static const int32_t ltpf_cden_16k_q31[4][4] = {
+    { 450714848, 1253115904, 450714848, 0, },
+    { 229779008, 1181277056, 720890112, 14385689, },
+    { 85193144, 986169408, 986169408, 85193144, },
+    { 14385689, 720890112, 1181277056, 229779008, },
+};
+static const int32_t ltpf_cnum_16k_q31[4][4] = {
+    { 1293562112, 901429696, -40446232, 0, },
+    { 1287366784, 901429696, -34250824, 0, },
+    { 1281567744, 901429696, -28451776, 0, },
+    { 1276122880, 901429696, -23006930, 0, },
+};
+static const int32_t ltpf_cden_24k_q31[4][6] = {
+    { 135768896, 538440640, 797555968, 538440640, 135768896, 0, },
+    { 74287304, 426600992, 778766016, 641399808, 217560032, 9155890, },
+    { 32979910, 316613152, 724616704, 724616704, 316613152, 32979910, },
+    { 9155890, 217560032, 641399808, 778766016, 426600992, 74287304, },
+};
+static const int32_t ltpf_cnum_24k_q31[4][6] = {
+    { 856780608, 1104345344, 215689600, -27464038, -3376446, 0, },
+    { 847962880, 1100331776, 224024400, -23450520, -2893537, 0, },
+    { 839632704, 1096516608, 231892272, -19635368, -2431219, 0, },
+    { 831740608, 1092880640, 239340784, -15999370, -1987606, 0, },
+};
+static const int32_t ltpf_cden_32k_q31[4][8] = {
+    { 62285656, 242635040, 475028544, 584955136, 475028544, 242635040, 62285656, 0, },
+    { 36574940, 187314336, 421209120, 577509440, 520764576, 301887520, 96097256, 6715246, },
+    { 18390350, 138002080, 362425824, 555649792, 555649792, 362425824, 138002080, 18390350, },
+    { 6715246, 96097256, 301887520, 520764576, 577509440, 421209120, 187314336, 36574940, },
+};
+static const int32_t ltpf_cnum_32k_q31[4][8] = {
+    { 640461120, 999183168, 452259520, 80890992, -21811908, -5445763, -683532, 0, },
+    { 632183552, 991985856, 457299296, 87320440, -18668660, -4677879, -589031, 0, },
+    { 624367808, 985149952, 462021856, 93417792, -15666957, -3939335, -497555, 0, },
+    { 616966848, 978640256, 466460704, 99215656, -12793556, -3227527, -408849, 0, },
+};
+static const int32_t ltpf_cden_48k_q31[4][12] = {
+    { 23243490, 77502024, 164849472, 266616656, 349523680, 381558752, 349523680, 266616656, 164849472, 77502024, 23243490, 0, },
+    { 15121302, 60552648, 140596720, 241516320, 332520448, 379486656, 363248416, 290533408, 190082912, 96622888, 33449500, 4380270, },
+    { 8905611, 45865040, 117740848, 215815968, 312686592, 373327104, 373327104, 312686592, 215815968, 117740848, 45865040, 8905611, },
+    { 4380270, 33449500, 96622888, 190082912, 290533408, 363248416, 379486656, 332520448, 241516320, 140596720, 60552648, 15121302, },
+};
+static const int32_t ltpf_cnum_48k_q31[4][12] = {
+    { 425494624, 756879488, 539811968, 305833088, 122508168, 19957352, -15517771, -6813278, -2409124, -623405, -91715, 0, },
+    { 418911648, 748325120, 539015936, 309488352, 127323176, 23813958, -13299169, -5855556, -2076000, -538611, -79456, 0, },
+    { 412705568, 740225920, 538206656, 312910368, 131879808, 27486532, -11174906, -4933467, -1753551, -456095, -67458, 0, },
+    { 406837632, 732536576, 537387776, 316123680, 136203664, 30992558, -9136360, -4043887, -1440880, -375673, -55703, 0, },
+};
+
+#define LTPF_TAB_Q31(t, s) { t##_##s##_q31[0], t##_##s##_q31[1], t##_##s##_q31[2], t##_##s##_q31[3] }
+
+static const int32_t *const ltpf_cden_q31[LC3_NUM_SRATE][4] = {
+    [LC3_SRATE_8K ] = LTPF_TAB_Q31(ltpf_cden, 8k),
+    [LC3_SRATE_16K] = LTPF_TAB_Q31(ltpf_cden, 16k),
+    [LC3_SRATE_24K] = LTPF_TAB_Q31(ltpf_cden, 24k),
+    [LC3_SRATE_32K] = LTPF_TAB_Q31(ltpf_cden, 32k),
+    [LC3_SRATE_48K] = LTPF_TAB_Q31(ltpf_cden, 48k),
+};
+
+static const int32_t *const ltpf_cnum_q31[LC3_NUM_SRATE][4] = {
+    [LC3_SRATE_8K ] = LTPF_TAB_Q31(ltpf_cnum, 8k),
+    [LC3_SRATE_16K] = LTPF_TAB_Q31(ltpf_cnum, 16k),
+    [LC3_SRATE_24K] = LTPF_TAB_Q31(ltpf_cnum, 24k),
+    [LC3_SRATE_32K] = LTPF_TAB_Q31(ltpf_cnum, 32k),
+    [LC3_SRATE_48K] = LTPF_TAB_Q31(ltpf_cnum, 48k),
+};
+
+typedef int32_t __attribute__((may_alias)) ltpf_i32a;
+
+/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
+static inline int32_t ltpf_mulh(int32_t a, int32_t b)
+{
+    return (int32_t)(((int64_t)a * b) >> 32);
+}
+
+/**
+ * Synthesis filter template, as synthesize_template(), samples in Q10,
+ * coefficients in Q31, the fading gain in Q30
+ */
+static inline void synthesize_fx_template(
+    const int32_t *xh, int nh, int lag,
+    const int32_t *x0, int32_t *x, int n,
+    const int32_t *c, const int w, int fade)
+{
+    int32_t g = fade <= 0 ? 1 << 30 : 0;
+    int32_t g_incr = fade ? ((fade > 0 ? 1 : -1) * ((1 << 30) + n/2) / n) : 0;
+    int32_t u[MAX_FILTER_WIDTH];
+
+    /* --- Load previous samples --- */
+
+    lag += (w >> 1);
+
+    const int32_t *y = x - xh < lag ? x + (nh - lag) : x - lag;
+    const int32_t *y_end = xh + nh - 1;
+
+    for (int j = 0; j < w-1; j++) {
+
+        u[j] = 0;
+
+        int32_t yi = *y << 1, xi = *(x0++) << 1;
+        y = y < y_end ? y + 1 : xh;
+
+        for (int k = 0; k <= j; k++)
+            u[j-k] -= ltpf_mulh(yi, c[k]);
+
+        for (int k = 0; k <= j; k++)
+            u[j-k] += ltpf_mulh(xi, c[w+k]);
+    }
+
+    u[w-1] = 0;
+
+    /* --- Process by filter length --- */
+
+    for (int i = 0; i < n; i += w)
+        for (int j = 0; j < w; j++, g += g_incr) {
+
+            int32_t yi = *y << 1, xi = *x;
+            y = y < y_end ? y + 1 : xh;
+
+            for (int k = 0; k < w; k++)
+                u[(j+(w-1)-k)%w] -= ltpf_mulh(yi, c[k]);
+
+            for (int k = 0; k < w; k++)
+                u[(j+(w-1)-k)%w] += ltpf_mulh(xi << 1, c[w+k]);
+
+            *(x++) = fade ? xi - ltpf_mulh(u[j] << 2, g) : xi - u[j];
+            u[j] = 0;
+        }
+}
+
+static void synthesize_fx_4(const int32_t *xh, int nh, int lag,
+    const int32_t *x0, int32_t *x, int n, const int32_t *c, int fade)
+{
+    synthesize_fx_template(xh, nh, lag, x0, x, n, c, 4, fade);
+}
+
+static void synthesize_fx_6(const int32_t *xh, int nh, int lag,
+    const int32_t *x0, int32_t *x, int n, const int32_t *c, int fade)
+{
+    synthesize_fx_template(xh, nh, lag, x0, x, n, c, 6, fade);
+}
+
+static void synthesize_fx_8(const int32_t *xh, int nh, int lag,
+    const int32_t *x0, int32_t *x, int n, const int32_t *c, int fade)
+{
+    synthesize_fx_template(xh, nh, lag, x0, x, n, c, 8, fade);
+}
+
+static void synthesize_fx_12(const int32_t *xh, int nh, int lag,
+    const int32_t *x0, int32_t *x, int n, const int32_t *c, int fade)
+{
+    synthesize_fx_template(xh, nh, lag, x0, x, n, c, 12, fade);
+}
+
+static void (* const synthesize_fx[])(const int32_t *, int, int,
+    const int32_t *, int32_t *, int, const int32_t *, int) =
+{
+    [LC3_SRATE_8K ] = synthesize_fx_4,
+    [LC3_SRATE_16K] = synthesize_fx_4,
+    [LC3_SRATE_24K] = synthesize_fx_6,
+    [LC3_SRATE_32K] = synthesize_fx_8,
+    [LC3_SRATE_48K] = synthesize_fx_12,
+};
+
+/**
+ * LTPF synthesis on int32 samples (Q10), as lc3_ltpf_synthesize()
+ */
+void lc3_ltpf_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    lc3_ltpf_synthesis_t *ltpf, const lc3_ltpf_data_t *data,
+    const int32_t *xh, int32_t *x)
+{
+    /* g = 0.4 - 0.05 g_idx, and 0.85 g, in Q31 */
+    static const int32_t gden_q31[4] = { 858993459, 751619277, 644245094, 536870912 };
+    static const int32_t gnum_q31[4] = { 730144440, 638876385, 547608330, 456340275 };
+
+    ltpf_i32a *ltpf_c = (ltpf_i32a *)ltpf->c, *ltpf_x = (ltpf_i32a *)ltpf->x;
+    int nh = lc3_ns(dt, sr) + lc3_nh(dt, sr);
+
+    /* --- Filter parameters --- */
+
+    int p_idx = data ? data->pitch_index : 0;
+    int pitch =
+        p_idx >= 440 ? (((p_idx     ) - 283) << 2)  :
+        p_idx >= 380 ? (((p_idx >> 1) -  63) << 2) + (((p_idx & 1)) << 1) :
+                       (((p_idx >> 2) +  32) << 2) + (((p_idx & 3)) << 0)  ;
+
+    pitch = (pitch * lc3_ns(LC3_DT_10M, sr) + 64) / 128;
+
+    int nbits = (nbytes*8 * (1 + LC3_DT_10M)) / (1 + dt);
+    if (dt == LC3_DT_2M5)
+      nbits = (6 * nbits + 5) / 10;
+    if (dt == LC3_DT_5M)
+      nbits -= 160;
+
+    int g_idx = LC3_MAX(nbits / 80, (int)(3 + sr)) - (3 + sr);
+    bool active = data && data->active && g_idx < 4;
+
+    int w = LC3_MAX(4, lc3_ns_4m[sr] >> 4);
+    int32_t c[2 * MAX_FILTER_WIDTH];
+
+    for (int i = 0; i < w; i++) {
+        c[  i] = active ? (int32_t)(((int64_t)gden_q31[g_idx] *
+            ltpf_cden_q31[sr][pitch & 3][(w-1)-i] + (1 << 30)) >> 31) : 0;
+        c[w+i] = active ? (int32_t)(((int64_t)gnum_q31[g_idx] *
+            ltpf_cnum_q31[sr][LC3_MIN(g_idx, 3)][(w-1)-i] + (1 << 30)) >> 31) : 0;
+    }
+
+    /* --- Transition handling --- */
+
+    int ns = lc3_ns(dt, sr);
+    int nt = ns / (1 + dt);
+    int32_t x0[2][MAX_FILTER_WIDTH];
+
+    memcpy(x0[0], ltpf_x, (w-1) * sizeof(int32_t));
+    memcpy(ltpf_x, x + ns - (w-1), (w-1) * sizeof(int32_t));
+
+    if (active)
+        memcpy(x0[1], x + nt-(w-1), (w-1) * sizeof(int32_t));
+
+    if (!ltpf->active && active)
+        synthesize_fx[sr](xh, nh, pitch/4, x0[0], x, nt, c, 1);
+    else if (ltpf->active && !active)
+        synthesize_fx[sr](xh, nh, ltpf->pitch/4, x0[0], x, nt, ltpf_c, -1);
+    else if (ltpf->active && active && ltpf->pitch == pitch)
+        synthesize_fx[sr](xh, nh, pitch/4, x0[0], x, nt, c, 0);
+    else if (ltpf->active && active) {
+        synthesize_fx[sr](xh, nh, ltpf->pitch/4, x0[0], x, nt, ltpf_c, -1);
+        synthesize_fx[sr](xh, nh, pitch/4,
+            (x <= xh ? x + nh : x) - (w-1), x, nt, c, 1);
+    }
+
+    /* --- Remainder --- */
+
+    if (active && ns > nt)
+        synthesize_fx[sr](xh, nh, pitch/4, x0[1], x + nt, ns-nt, c, 0);
+
+    /* --- Update state --- */
+
+    ltpf->active = active;
+    ltpf->pitch = pitch;
+    memcpy(ltpf_c, c, 2*w * sizeof(int32_t));
 }

@@ -1,0 +1,5 @@
+idf_component_register(SRCS "main.c" PRIV_REQUIRES esp_timer lc3)
+# C6_STREAM_FAST in the environment sets lc3_fast_encode for the benchmark streams (see STREAM_FAST in main.c)
+if(DEFINED ENV{C6_STREAM_FAST})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE STREAM_FAST=$ENV{C6_STREAM_FAST})
+endif()

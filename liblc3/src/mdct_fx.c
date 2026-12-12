@@ -1,0 +1,529 @@
+/* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
+/******************************************************************************
+ *  Integer forward and inverse MDCT of the fast encoder and decoder, for chips without an FPU.
+ *
+ *  Same algorithm and data flow as lc3_mdct_forward() in mdct.c, in int32 arithmetic: Q14 window, Q31 rotation and
+ *  FFT twiddles built once from the float tables of tables.c. Every product is one mulh (the high 32 bits of a
+ *  signed 32 x 32 product, one instruction on RV32IM). The data carry FX_G = 5 more fractional bits from the
+ *  pre-rotation to the post-rotation, so the truncation of each mulh stays far below the LSB of the result.
+ *  Range: the window output is below 2^16, the pre-rotation output below 2^(17 + FX_G) = 2^22, and an FFT of 240
+ *  points grows it by at most 240, so every FFT value stays below 2^30.
+ ******************************************************************************/
+
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+#include "mdct_fx.h"
+#include "tables.h"
+
+typedef int32_t __attribute__((may_alias)) i32a;
+typedef struct { i32a re, im; } cx_t;
+
+#define FX_G 5   /* extra fractional bits of the data between the pre- and the post-rotation */
+
+/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
+static inline int32_t mulh(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 32); }
+
+/* (a * wa + b * wb) / 2^31 for Q31 wa, wb */
+static inline int32_t mac2_q31(int32_t a, int32_t wa, int32_t b, int32_t wb)
+{
+    return (int32_t)((uint32_t)(mulh(a, wa) + mulh(b, wb)) << 1);
+}
+
+struct fx_tab {
+    int ns, nd, n4, nb3, nb2;
+    int16_t *win;                 /* ns + nd, Q14 */
+    int32_t *rot;                 /* n4 complex, Q31 (re, im interleaved) */
+    int32_t *bf3[2];              /* [3 * n3 * 2 complex] Q31 */
+    int n3[2];
+    int32_t *bf2[5];              /* [n2 complex] Q31 */
+    int n2[5];
+    int32_t *bf4[3];              /* radix-4 pairs of bf2 stages (a > 1): [a * 3 complex] t, t^2, t^3 Q31 */
+    int32_t *iwin;                /* ns + nd, Q30: window of the inverse transform (built by lc3_mdct_fx_ready()) */
+};
+
+static struct fx_tab *tabs[LC3_NUM_DT][LC3_NUM_SRATE];
+
+static int32_t q31(double v)
+{
+    double r = nearbyint(v * 2147483648.0);
+    return (int32_t)(r > 2147483647.0 ? 2147483647.0 : r < -2147483647.0 ? -2147483647.0 : r);
+}
+
+static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
+{
+    struct fx_tab *t = tabs[dt][sr];
+    if (t)
+        return t;
+
+    t = calloc(1, sizeof(*t));
+    if (!t)
+        return NULL;
+
+    const struct lc3_mdct_rot_def *rot = lc3_mdct_rot[dt][sr];
+    const float *win = lc3_mdct_win[dt][sr];
+    t->ns = lc3_ns(dt, sr);
+    t->nd = lc3_nd(dt, sr);
+    t->n4 = rot->n4;
+
+    t->win = malloc((t->ns + t->nd) * sizeof(int16_t));
+    t->rot = malloc(t->n4 * 2 * sizeof(int32_t));
+    if (!t->win || !t->rot)
+        goto fail;
+    for (int i = 0; i < t->ns + t->nd; i++) {
+        long r = lrintf(win[i] * 16384.0f);
+        t->win[i] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+    }
+    for (int i = 0; i < t->n4; i++) {
+        t->rot[2*i  ] = q31(rot->w[i].re);
+        t->rot[2*i+1] = q31(rot->w[i].im);
+    }
+
+    /* FFT of ns/2 points = 5 * 3^n3 * 2^n2, as in fft() of mdct.c */
+    int n = t->ns / 2 / 5, i3, i2;
+    for (i3 = 0; n & (n-1); i3++) {
+        const struct lc3_fft_bf3_twiddles *tw = lc3_fft_twiddles_bf3[i3];
+        int n3 = tw->n3;
+        t->n3[i3] = n3;
+        t->bf3[i3] = malloc(3 * n3 * 2 * 2 * sizeof(int32_t));
+        if (!t->bf3[i3])
+            goto fail;
+        const struct lc3_complex *c = (const struct lc3_complex *)tw->t;
+        for (int k = 0; k < 3 * n3 * 2; k++) {
+            t->bf3[i3][2*k  ] = q31(c[k].re);
+            t->bf3[i3][2*k+1] = q31(c[k].im);
+        }
+        n /= 3;
+    }
+    t->nb3 = i3;
+    for (i2 = 0; n > 1; i2++) {
+        const struct lc3_fft_bf2_twiddles *tw = lc3_fft_twiddles_bf2[i2][i3];
+        int n2 = tw->n2;
+        t->n2[i2] = n2;
+        t->bf2[i2] = malloc(n2 * 2 * sizeof(int32_t));
+        if (!t->bf2[i2])
+            goto fail;
+        for (int k = 0; k < n2; k++) {
+            t->bf2[i2][2*k  ] = q31(tw->t[k].re);
+            t->bf2[i2][2*k+1] = q31(tw->t[k].im);
+        }
+        n >>= 1;
+    }
+    t->nb2 = i2;
+
+    /* two consecutive radix-2 stages (n2 = a, 2a) merge into one radix-4 stage with twiddles t, t^2, t^3 where
+     * t = exp(-2 pi i j / 4a) is the twiddle of the second stage; the first stage's twiddle is t^2 */
+    for (int s2 = 0; s2 + 1 < i2; s2 += 2) {
+        int a = t->n2[s2];
+        if (a == 1 || t->n2[s2 + 1] != 2 * a)
+            continue;   /* a = 1: the twiddles are 1 and -i, handled without multiplications */
+        const struct lc3_fft_bf2_twiddles *w1 = lc3_fft_twiddles_bf2[s2][i3];
+        const struct lc3_fft_bf2_twiddles *w2 = lc3_fft_twiddles_bf2[s2 + 1][i3];
+        t->bf4[s2 / 2] = malloc(a * 6 * sizeof(int32_t));
+        if (!t->bf4[s2 / 2])
+            goto fail;
+        for (int j = 0; j < a; j++) {
+            double tr = w2->t[j].re, ti = w2->t[j].im;
+            double sr = w1->t[j].re, si = w1->t[j].im;            /* t^2 */
+            double cr = tr * sr - ti * si, ci = tr * si + ti * sr; /* t^3 */
+            int32_t *o = t->bf4[s2 / 2] + 6 * j;
+            o[0] = q31(tr); o[1] = q31(ti);
+            o[2] = q31(sr); o[3] = q31(si);
+            o[4] = q31(cr); o[5] = q31(ci);
+        }
+    }
+
+    tabs[dt][sr] = t;
+    return t;
+
+fail:
+    /* leaks on allocation failure are acceptable: the setup of the encoder or decoder fails */
+    return NULL;
+}
+
+/* ---- FFT ---- */
+
+static inline void fft_5(const cx_t *x, cx_t *y, int n)
+{
+    enum { COS1 = 663608942, COS2 = -1737350766, SIN1 = -2042378317, SIN2 = -1262259218 }; /* Q31 */
+
+    for (int i = 0; i < n; i++, x++, y += 5) {
+        int32_t s14r = x[1*n].re + x[4*n].re, s14i = x[1*n].im + x[4*n].im;
+        int32_t d14r = x[1*n].re - x[4*n].re, d14i = x[1*n].im - x[4*n].im;
+        int32_t s23r = x[2*n].re + x[3*n].re, s23i = x[2*n].im + x[3*n].im;
+        int32_t d23r = x[2*n].re - x[3*n].re, d23i = x[2*n].im - x[3*n].im;
+
+        int32_t a1r = mac2_q31(s14r, COS1, s23r, COS2), a1i = mac2_q31(s14i, COS1, s23i, COS2);
+        int32_t a2r = mac2_q31(s14r, COS2, s23r, COS1), a2i = mac2_q31(s14i, COS2, s23i, COS1);
+        int32_t b1r = mac2_q31(d14i, SIN1, d23i, SIN2), b1i = mac2_q31(d14r, SIN1, d23r, SIN2);
+        int32_t b2r = mac2_q31(d14i, SIN2, -d23i, SIN1), b2i = mac2_q31(d14r, SIN2, -d23r, SIN1);
+
+        y[0].re = x[0].re + s14r + s23r;
+        y[0].im = x[0].im + s14i + s23i;
+
+        y[1].re = x[0].re + a1r - b1r;
+        y[1].im = x[0].im + a1i + b1i;
+
+        y[2].re = x[0].re + a2r - b2r;
+        y[2].im = x[0].im + a2i + b2i;
+
+        y[3].re = x[0].re + a2r + b2r;
+        y[3].im = x[0].im + a2i - b2i;
+
+        y[4].re = x[0].re + a1r + b1r;
+        y[4].im = x[0].im + a1i - b1i;
+    }
+}
+
+static inline void fft_bf3(int n3, const int32_t *tw, const cx_t *x, cx_t *y, int n)
+{
+    const int32_t *w0 = tw, *w1 = w0 + n3 * 4, *w2 = w1 + n3 * 4; /* each j: [2] complex = 4 int32 */
+    const cx_t *x0 = x, *x1 = x0 + n*n3, *x2 = x1 + n*n3;
+    cx_t *y0 = y, *y1 = y0 + n3, *y2 = y1 + n3;
+
+    for (int i = 0; i < n; i++, y0 += 3*n3, y1 += 3*n3, y2 += 3*n3)
+        for (int j = 0; j < n3; j++, x0++, x1++, x2++) {
+            const int32_t *a = w0 + 4*j, *b = w1 + 4*j, *c = w2 + 4*j;
+            int32_t x1r = x1->re, x1i = x1->im, x2r = x2->re, x2i = x2->im;
+
+            y0[j].re = x0->re + mac2_q31(x1r, a[0], x2r, a[2]) - mac2_q31(x1i, a[1], x2i, a[3]);
+            y0[j].im = x0->im + mac2_q31(x1i, a[0], x2i, a[2]) + mac2_q31(x1r, a[1], x2r, a[3]);
+            y1[j].re = x0->re + mac2_q31(x1r, b[0], x2r, b[2]) - mac2_q31(x1i, b[1], x2i, b[3]);
+            y1[j].im = x0->im + mac2_q31(x1i, b[0], x2i, b[2]) + mac2_q31(x1r, b[1], x2r, b[3]);
+            y2[j].re = x0->re + mac2_q31(x1r, c[0], x2r, c[2]) - mac2_q31(x1i, c[1], x2i, c[3]);
+            y2[j].im = x0->im + mac2_q31(x1i, c[0], x2i, c[2]) + mac2_q31(x1r, c[1], x2r, c[3]);
+        }
+}
+
+static inline void fft_bf2(int n2, const int32_t *tw, const cx_t *x, cx_t *y, int n)
+{
+    const cx_t *x0 = x, *x1 = x0 + n*n2;
+    cx_t *y0 = y, *y1 = y0 + n2;
+
+    for (int i = 0; i < n; i++, y0 += 2*n2, y1 += 2*n2)
+        for (int j = 0; j < n2; j++, x0++, x1++) {
+            int32_t wr = tw[2*j], wi = tw[2*j+1], xr = x1->re, xi = x1->im;
+            int32_t tr = mac2_q31(xr, wr, -xi, wi);
+            int32_t ti = mac2_q31(xi, wr, xr, wi);
+
+            y0[j].re = x0->re + tr;  y0[j].im = x0->im + ti;
+            y1[j].re = x0->re - tr;  y1[j].im = x0->im - ti;
+        }
+}
+
+/* Two radix-2 stages (n2 = a, 2a) as one radix-4 stage. n = the count of the first stage. With
+ * C' = t*C, B' = t^2*B, D' = t^3*D:  z0 = A+C'+B'+D', z2 = A-C'+B'-D', z1 = A-B'-i(C'-D'), z3 = A-B'+i(C'-D').
+ * Inputs A, C, B, D are q = n*a/2 apart, outputs z0..z3 are a apart. */
+static inline void fft_bf4(int a, const int32_t *tw, const cx_t *x, cx_t *y, int n)
+{
+    int q = n * a / 2;
+    const cx_t *xa = x, *xc = x + q, *xb = x + 2*q, *xd = x + 3*q;
+
+    for (int i = 0; i < n / 2; i++, y += 4*a)
+        for (int j = 0; j < a; j++, xa++, xb++, xc++, xd++) {
+            const int32_t *w = tw + 6*j;
+            int32_t cr = xc->re, ci = xc->im, br = xb->re, bi = xb->im, dr = xd->re, di = xd->im;
+
+            int32_t c_r = mac2_q31(cr, w[0], -ci, w[1]), c_i = mac2_q31(ci, w[0], cr, w[1]);
+            int32_t b_r = mac2_q31(br, w[2], -bi, w[3]), b_i = mac2_q31(bi, w[2], br, w[3]);
+            int32_t d_r = mac2_q31(dr, w[4], -di, w[5]), d_i = mac2_q31(di, w[4], dr, w[5]);
+
+            int32_t sr = xa->re + b_r + c_r + d_r, si = xa->im + b_i + c_i + d_i;     /* z0 */
+            int32_t tr = xa->re + b_r - c_r - d_r, ti = xa->im + b_i - c_i - d_i;     /* z2 */
+            int32_t ur = xa->re - b_r, ui = xa->im - b_i;
+            int32_t er = c_r - d_r, ei = c_i - d_i;
+
+            y[j].re       = sr;       y[j].im       = si;
+            y[j + 2*a].re = tr;       y[j + 2*a].im = ti;
+            y[j + a].re   = ur + ei;  y[j + a].im   = ui - er;      /* A-B' - i(C'-D') */
+            y[j + 3*a].re = ur - ei;  y[j + 3*a].im = ui + er;      /* A-B' + i(C'-D') */
+        }
+}
+
+/* The same with a = 1 (t = 1): no multiplications, exact */
+static inline void fft_bf4_a1(const cx_t *x, cx_t *y, int n)
+{
+    int q = n / 2;
+    const cx_t *xa = x, *xc = x + q, *xb = x + 2*q, *xd = x + 3*q;
+
+    for (int i = 0; i < n / 2; i++, y += 4, xa++, xb++, xc++, xd++) {
+        int32_t sr = xa->re + xb->re + xc->re + xd->re, si = xa->im + xb->im + xc->im + xd->im;
+        int32_t tr = xa->re + xb->re - xc->re - xd->re, ti = xa->im + xb->im - xc->im - xd->im;
+        int32_t ur = xa->re - xb->re, ui = xa->im - xb->im;
+        int32_t er = xc->re - xd->re, ei = xc->im - xd->im;
+
+        y[0].re = sr;       y[0].im = si;
+        y[2].re = tr;       y[2].im = ti;
+        y[1].re = ur + ei;  y[1].im = ui - er;
+        y[3].re = ur - ei;  y[3].im = ui + er;
+    }
+}
+
+static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y1)
+{
+    cx_t *y[2] = { y1, y0 };
+    int i3, i2, is = 0;
+
+    fft_5(x, y[is], n /= 5);
+
+    for (i3 = 0; i3 < t->nb3; i3++, is ^= 1)
+        fft_bf3(t->n3[i3], t->bf3[i3], y[is], y[is ^ 1], n /= 3);
+
+    for (i2 = 0; i2 + 1 < t->nb2 && t->n2[i2 + 1] == 2 * t->n2[i2]; i2 += 2, is ^= 1) {
+        int a = t->n2[i2];
+        n >>= 1;
+        if (a == 1)
+            fft_bf4_a1(y[is], y[is ^ 1], n);
+        else
+            fft_bf4(a, t->bf4[i2 / 2], y[is], y[is ^ 1], n);
+        n >>= 1;
+    }
+
+    for ( ; i2 < t->nb2; i2++, is ^= 1)
+        fft_bf2(t->n2[i2], t->bf2[i2], y[is], y[is ^ 1], n >>= 1);
+
+    return y[is];
+}
+
+/* ---- windowing and rotations ---- */
+
+static void mdct_window(const struct fx_tab *t, const int16_t *x, int16_t *d, int32_t *y)
+{
+    const int16_t *win = t->win;
+    int ns = t->ns, nd = t->nd;
+
+    const int16_t *w0 = win, *w1 = w0 + ns;
+    const int16_t *w2 = w1, *w3 = w2 + nd;
+
+    const int16_t *x0 = x + ns-nd, *x1 = x0;
+    int32_t *y0 = y + ns/2, *y1 = y0;
+    int16_t *d0 = d, *d1 = d + nd;
+
+    while (x1 > x) {
+        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> 14;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> 14;
+
+        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> 14;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> 14;
+    }
+
+    for (x1 += ns; x0 < x1; ) {
+        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> 14;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> 14;
+
+        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> 14;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> 14;
+    }
+}
+
+/* the output carries FX_G more fractional bits: x << (FX_G + 1) times a Q31 factor, high word */
+static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
+{
+    int n4 = t->n4;
+
+    const int32_t *x0 = x, *x1 = x0 + 2*n4;
+    const int32_t *w0 = t->rot, *w1 = w0 + 2*n4;
+    cx_t *y0 = y, *y1 = y0 + n4;
+
+    while (x0 < x1) {
+        int32_t uwr = w0[0], uwi = w0[1]; w0 += 2;
+        int32_t xa = *(--x1) << (FX_G + 1), xb = *x0 << (FX_G + 1);
+        int32_t ur = mulh(-xa, uwr) + mulh(xb, uwi);
+        xb = *(x0++) << (FX_G + 1); xa = *x1 << (FX_G + 1);
+        int32_t ui = mulh(xb, uwr) + mulh(xa, uwi);
+
+        w1 -= 2;
+        int32_t vwr = w1[0], vwi = w1[1];
+        xa = *(--x1) << (FX_G + 1); xb = *x0 << (FX_G + 1);
+        int32_t vr = mulh(-xa, vwi) + mulh(xb, vwr);
+        xb = *(x0++) << (FX_G + 1); xa = *x1 << (FX_G + 1);
+        int32_t vi = -mulh(xb, vwi) - mulh(xa, vwr);
+
+        y0->re = ur; y0->im = ui; y0++;
+        --y1; y1->re = vr; y1->im = vi;
+    }
+}
+
+typedef int32_t __attribute__((may_alias)) i32a_t;
+
+/* x carries FX_G = 5 fractional bits, so mulh(x, Q31 w) = x w 2^(FX_G - 1) = x w 16: the output is in Q4 (value x 16) */
+static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, i32a_t *y)
+{
+    int n4 = t->n4, n8 = n4 >> 1;
+
+    const int32_t *w0 = t->rot + 2*n8, *w1 = w0 - 2;
+    const cx_t *x0 = x + n8, *x1 = x0 - 1;
+
+    i32a_t *y0 = y + n4, *y1 = y0;
+
+    for ( ; y1 > y; x0++, x1--, w0 += 2, w1 -= 2) {
+        int32_t w0r = w0[0], w0i = w0[1], w1r = w1[0], w1i = w1[1];
+        int32_t x0r = x0->re, x0i = x0->im, x1r = x1->re, x1i = x1->im;
+
+        *(y0++) = mulh(x0i, w0i) + mulh(x0r, w0r);
+        *(y0++) = mulh(x1r, w1i) - mulh(x1i, w1r);
+        *(--y1) = mulh(x0r, w0i) - mulh(x0i, w0r);
+        *(--y1) = mulh(x1i, w1i) + mulh(x1r, w1r);
+    }
+}
+
+int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
+    const int16_t *x, int16_t *d, int32_t *y)
+{
+    const struct fx_tab *t = get_tab(dt, sr);
+    if (!t)
+        return -1;
+
+    cx_t buffer[LC3_MAX_NS / 2];
+    cx_t *z = (cx_t *)y;
+    int ns = t->ns;
+
+    mdct_window(t, x, d, (int32_t *)buffer);
+    mdct_pre_fft(t, (int32_t *)buffer, buffer);
+    cx_t *r = fft(t, buffer, ns/2, buffer, z);
+    mdct_post_fft_q4(t, r, (i32a_t *)y);
+    return 0;
+}
+
+int lc3_mdct_fx_forward_ready(enum lc3_dt dt, enum lc3_srate sr)
+{
+    return get_tab(dt, sr) ? 0 : -1;
+}
+
+/* ---- inverse MDCT (fast decoder) ----
+ *
+ * Same data flow as lc3_mdct_inverse() in mdct.c, with the tables of the forward transform: the rotations and the
+ * FFT keep the scale of the float transform (each product is a mulh with a Q31 twiddle, times 2). Range: with inputs
+ * below 2^22, the pre-rotation output is below 2^22 * sqrt(2) * 0.43 (largest twiddle) and an FFT of n4 points grows
+ * it by at most n4 (240): every FFT value stays below 2^29. The window (Q14) and the frame exponent bring the samples
+ * to Q10, the format of the delay line and of the output. */
+
+static void imdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
+{
+    int n4 = t->n4;
+
+    const int32_t *x0 = x, *x1 = x0 + 2*n4;
+    const int32_t *w0 = t->rot, *w1 = w0 + 2*n4;
+    cx_t *y0 = y, *y1 = y0 + n4;
+
+    while (x0 < x1) {
+        int32_t u0 = *(x0++), u1 = *(--x1);
+        int32_t v0 = *(x0++), v1 = *(--x1);
+        int32_t uwr = w0[0], uwi = w0[1];
+        w0 += 2; w1 -= 2;
+        int32_t vwr = w1[0], vwi = w1[1];
+
+        y0->re = -mac2_q31(u0, uwr, u1, uwi);
+        y0->im = mac2_q31(u0, uwi, -u1, uwr);
+        y0++;
+
+        --y1;
+        y1->re = -mac2_q31(v1, vwr, v0, vwi);
+        y1->im = mac2_q31(v1, vwi, -v0, vwr);
+    }
+}
+
+static void imdct_post_fft(const struct fx_tab *t, const cx_t *x, int32_t *y)
+{
+    int n4 = t->n4;
+
+    const int32_t *w0 = t->rot, *w1 = w0 + 2*n4;
+    const cx_t *x0 = x, *x1 = x0 + n4;
+
+    int32_t *y0 = y, *y1 = y0 + 2*n4;
+
+    while (x0 < x1) {
+        cx_t uz = *(x0++), vz = *(--x1);
+        int32_t uwr = w0[0], uwi = w0[1];
+        w0 += 2; w1 -= 2;
+        int32_t vwr = w1[0], vwi = w1[1];
+
+        *(y0++) = mac2_q31(uz.re, uwi, -uz.im, uwr);
+        *(--y1) = mac2_q31(uz.re, uwr, uz.im, uwi);
+
+        *(--y1) = mac2_q31(vz.re, vwi, -vz.im, vwr);
+        *(y0++) = mac2_q31(vz.re, vwr, vz.im, vwi);
+    }
+}
+
+/* x times the Q30 window w, to Q10 with the left shift k (k < 0: rounded right shift) */
+static inline int32_t imdct_mulw(int32_t x, int32_t w, int k)
+{
+    int32_t p = mulh(x, w);
+    return k >= 0 ? (int32_t)((uint32_t)p << k) : (p + (1 << (-k - 1))) >> -k;
+}
+
+static void imdct_window(const struct fx_tab *t, const int32_t *x, int k, int32_t *d, int32_t *y)
+{
+    const int32_t *win = t->iwin;
+    int n4 = t->ns >> 1, nd = t->nd;
+    const int32_t *w2 = win, *w0 = w2 + 3*n4, *w1 = w0;
+
+    const int32_t *x0 = d + nd-n4, *x1 = x0;
+    int32_t *y0 = y + nd-n4, *y1 = y0, *y2 = d + nd, *y3 = d;
+
+    while (y0 > y) {
+        *(--y0) = *(--x0) - imdct_mulw(*(x  ), *(w1++), k);
+        *(y1++) = *(x1++) + imdct_mulw(*(x++), *(--w0), k);
+
+        *(--y0) = *(--x0) - imdct_mulw(*(x  ), *(w1++), k);
+        *(y1++) = *(x1++) + imdct_mulw(*(x++), *(--w0), k);
+    }
+
+    while (y1 < y + nd) {
+        *(y1++) = *(x1++) + imdct_mulw(*(x++), *(--w0), k);
+        *(y1++) = *(x1++) + imdct_mulw(*(x++), *(--w0), k);
+    }
+
+    while (y1 < y + 2*n4) {
+        *(y1++) = imdct_mulw(*(x  ), *(--w0), k);
+        *(--y2) = imdct_mulw(*(x++), *(w2++), k);
+
+        *(y1++) = imdct_mulw(*(x  ), *(--w0), k);
+        *(--y2) = imdct_mulw(*(x++), *(w2++), k);
+    }
+
+    while (y2 > y3) {
+        *(y3++) = imdct_mulw(*(x  ), *(--w0), k);
+        *(--y2) = imdct_mulw(*(x++), *(w2++), k);
+
+        *(y3++) = imdct_mulw(*(x  ), *(--w0), k);
+        *(--y2) = imdct_mulw(*(x++), *(w2++), k);
+    }
+}
+
+int lc3_mdct_fx_ready(enum lc3_dt dt, enum lc3_srate sr)
+{
+    struct fx_tab *t = get_tab(dt, sr);
+    if (!t)
+        return -1;
+    if (t->iwin)
+        return 0;
+
+    const float *win = lc3_mdct_win[dt][sr];
+    int32_t *iwin = malloc((t->ns + t->nd) * sizeof(int32_t));
+    if (!iwin)
+        return -1;
+    for (int i = 0; i < t->ns + t->nd; i++)
+        iwin[i] = (int32_t)lrint(win[i] * 1073741824.0);
+    t->iwin = iwin;
+    return 0;
+}
+
+void lc3_mdct_inverse_fx(enum lc3_dt dt, enum lc3_srate sr,
+    const int32_t *x, int e, int32_t *d, int32_t *y)
+{
+    const struct fx_tab *t = tabs[dt][sr];
+
+    cx_t buffer[LC3_MAX_NS / 2];
+    cx_t *z = (cx_t *)y;
+    int ns = t->ns;
+
+    imdct_pre_fft(t, x, z);
+    z = fft(t, z, ns/2, z, buffer);
+    imdct_post_fft(t, z, (int32_t *)buffer);
+
+    int k = e + 12;
+    imdct_window(t, (int32_t *)buffer, k < -31 ? -31 : k > 31 ? 31 : k, d, y);
+}

@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: declarations of the integer spectrum path of the fast encoder and of the integer spectrum decoding. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -53,6 +54,17 @@ void lc3_spec_analyze(
     bool pitch, const lc3_tns_data_t *tns, lc3_spec_analysis_t *spec,
     float *x, lc3_spec_side_t *side);
 
+/* Integer spectrum path of the fast encoder: x = spectrum in Q4, q = quantized values in Q4 (480 entries).
+ * lc3_spec_analyze_fx_ready() builds its gain tables (also built at the first analysis otherwise). */
+void lc3_spec_analyze_fx_ready(void);
+void lc3_spec_analyze_fx(
+    enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    bool pitch, const lc3_tns_data_t *tns, lc3_spec_analysis_t *spec,
+    const int32_t *x, int32_t *q, lc3_spec_side_t *side);
+void lc3_spec_encode_fx(lc3_bits_t *bits,
+    enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw,
+    int nbytes, const lc3_spec_side_t *side, int32_t *q);
+
 /**
  * Put spectral quantization side data
  * bits            Bitstream context
@@ -100,6 +112,20 @@ int lc3_spec_get_side(lc3_bits_t *bits,
 int lc3_spec_decode(lc3_bits_t *bits,
     enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw,
     int nbytes, const lc3_spec_side_t *side, float *x);
+
+
+/**
+ * Decode spectral coefficients on int32 (fast decoder): the values in Q4 of
+ * the quantized spectrum, before the global gain (see spec.c)
+ */
+int lc3_spec_decode_fx(lc3_bits_t *bits,
+    enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw,
+    int nbytes, const lc3_spec_side_t *side, int32_t *x);
+
+/**
+ * Global gain of the frame in log2, Q19
+ */
+int32_t lc3_spec_gain_log2_fx(enum lc3_srate sr, int nbytes, int g_idx);
 
 
 #endif /* __LC3_SPEC_H */

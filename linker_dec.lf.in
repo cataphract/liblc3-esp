@@ -1,0 +1,23 @@
+# CONFIG_LC3_DECODER_HOT_IN_IRAM: keep the code of the fast decoder (lc3_fast_decode 1) that runs every frame in
+# internal RAM. The functions it shares with the fast encoder (fft and unquantize_fx of the integer paths, the
+# arithmetic-coder tables) are placed by linker.lf.in, with CONFIG_LC3_ENCODER_HOT_IN_IRAM. Tables stay in flash.
+# The archive name is filled in by CMakeLists.txt (configure_file); entries are <object>:<function>.
+[mapping:lc3_dec_hot]
+archive: lib@COMPONENT_NAME@.a
+entries:
+    lc3:lc3_decode (noflash)
+    lc3:store_s16_fx (noflash)
+    bits:lc3_get_bits_generic (noflash)
+    bits:lc3_ac_read_renorm (noflash)
+    spec:lc3_spec_decode_fx (noflash)
+    spec:lc3_spec_gain_log2_fx (noflash)
+    tns:lc3_tns_synthesize_fx (noflash)
+    sns:lc3_sns_synthesize_fx (noflash)
+    sns:deenumerate (noflash)
+    mdct_fx:lc3_mdct_inverse_fx (noflash)
+    ltpf:lc3_ltpf_synthesize_fx (noflash)
+    ltpf:synthesize_fx_4 (noflash)
+    ltpf:synthesize_fx_6 (noflash)
+    ltpf:synthesize_fx_8 (noflash)
+    ltpf:synthesize_fx_12 (noflash)
+    plc:lc3_plc_synthesize_fx (noflash)

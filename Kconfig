@@ -1,0 +1,44 @@
+menu "LC3 codec (liblc3-esp)"
+
+    config LC3_ENCODER
+        bool "LC3 encoder"
+        default n
+        help
+            Builds the encoder API. A component that encodes selects this option; an application that uses
+            liblc3-esp directly sets it. Off by default so that an image carries only the parts it calls.
+
+    config LC3_DECODER
+        bool "LC3 decoder"
+        default n
+        help
+            Builds the decoder API. A component that decodes selects this option; an application that uses
+            liblc3-esp directly sets it. Off by default so that an image carries only the parts it calls.
+
+    config LC3_REFERENCE_PATHS
+        bool "Reference float encoder and decoder (tests)"
+        default n
+        help
+            Builds the original float encoder and decoder of liblc3 (lc3_fast_encode / lc3_fast_decode 0). They
+            serve to check the fast code against upstream and are needed by the tests. Leave it off in a product:
+            it costs flash, and without an FPU the float code is many times slower. See README.md.
+
+    config LC3_ENCODER_HOT_IN_IRAM
+        bool "Fast encoder per-frame code in internal RAM"
+        depends on LC3_ENCODER
+        default y
+        help
+            Runs the per-frame code and tables of the fast encoder from internal RAM, so that encoding does not
+            wait on the flash cache it shares with the radio stack. On by default: it saves about a quarter of
+            the encoding time for about 26 kB of internal RAM. Turn it off when internal RAM is short and the
+            encoder has time to spare. See README.md.
+
+    config LC3_DECODER_HOT_IN_IRAM
+        bool "Fast decoder per-frame code in internal RAM"
+        depends on LC3_DECODER
+        default n
+        help
+            Runs the per-frame code of the fast decoder from internal RAM. It gains little (under 1 % of the
+            frame time without radio load) for about 11 kB of internal RAM, so it is off by default; turn it on
+            when internal RAM is plentiful. See README.md.
+
+endmenu
