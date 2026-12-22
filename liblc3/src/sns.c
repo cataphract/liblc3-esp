@@ -943,6 +943,8 @@ int lc3_sns_get_data(lc3_bits_t *bits, struct lc3_sns_data *data)
 static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     const uint64_t *eb, bool att, int32_t *scf);
 static void resolve_codebooks_fx(const int32_t *scf, int *lfcb_idx, int *hfcb_idx);
+static int resolve_codebook_fx(const int32_t *scf, const int32_t (*cb)[8], bool lim);
+static inline uint32_t resolve_term_fx(int32_t d);
 static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     int (*c)[16], int *shape_idx, int *gain_idx);
 static void unquantize_fx(int lfcb_idx, int hfcb_idx,
@@ -954,6 +956,7 @@ static void dct16_fx(const int32_t *x, int32_t *y, bool inv);
 static int32_t log2_fx(uint64_t v);
 static inline int fx_bitlen64(uint64_t v);
 static inline int32_t fx_mulh(int32_t a, int32_t b);
+static inline uint32_t mulhu32(uint32_t a, uint32_t b);
 static inline int32_t fx_rdiv(int32_t a, int32_t d);
 
 void lc3_sns_analyze_fx(
@@ -1182,9 +1185,10 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 
     uint64_t s[LC3_MAX_BANDS], s_max = 0;
 
+    /* the bit length of the maximum is the one of the bitwise or */
     for (int i = 0; i < LC3_MAX_BANDS; i++) {
         s[i] = e[i > 0 ? i-1 : 0] + 2 * e[i] + e[i+1];
-        s_max = s[i] > s_max ? s[i] : s_max;
+        s_max |= s[i];
     }
 
     /* sum of the energies: sum(s[i] ge[i]) / 1024, on s[i] cut to 32 bits and ge[i] in Q12 (ge kept in Q20) */
@@ -1273,33 +1277,63 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 
 /**
  * Codebooks, as resolve_codebooks(); squared distances in Q16, on differences
- * limited to +/-64 (a sum of 8 squares stays below 2^31)
+ * limited to +/-64 (a sum of 8 squares stays below 2^31). The terms are not
+ * negative, so a candidate is dropped as soon as a partial sum reaches the
+ * best distance (the first of equal distances wins). The codebook values are
+ * below 5, so differences of scale factors below 59 need no limit.
  */
 static void resolve_codebooks_fx(const int32_t *scf, int *lfcb_idx, int *hfcb_idx)
 {
-    uint32_t dlfcb_max = 0, dhfcb_max = 0;
-    *lfcb_idx = *hfcb_idx = 0;
+    int32_t scf_max = 0;
+    for (int i = 0; i < 16; i++) {
+        int32_t a = scf[i] < 0 ? -scf[i] : scf[i];
+        scf_max = a > scf_max ? a : scf_max;
+    }
+
+    bool lim = scf_max > 0x3fffff - 327680;
+
+    *lfcb_idx = resolve_codebook_fx(scf, sns_lfcb_q16, lim);
+    *hfcb_idx = resolve_codebook_fx(scf + 8, sns_hfcb_q16, lim);
+}
+
+static int resolve_codebook_fx(const int32_t *scf, const int32_t (*cb)[8], bool lim)
+{
+    uint32_t dmax = UINT32_MAX;
+    int idx = 0;
 
     for (int icb = 0; icb < 32; icb++) {
-        const int32_t *lfcb = sns_lfcb_q16[icb];
-        const int32_t *hfcb = sns_hfcb_q16[icb];
-        uint32_t dlfcb = 0, dhfcb = 0;
+        uint32_t d = 0;
 
-        for (int i = 0; i < 8; i++) {
-            int32_t dl = scf[  i] - lfcb[i];
-            int32_t dh = scf[8+i] - hfcb[i];
-            dl = (dl > 0x3fffff ? 0x3fffff : dl < -0x3fffff ? -0x3fffff : dl) << 8;
-            dh = (dh > 0x3fffff ? 0x3fffff : dh < -0x3fffff ? -0x3fffff : dh) << 8;
-            dlfcb += (uint32_t)fx_mulh(dl, dl);
-            dhfcb += (uint32_t)fx_mulh(dh, dh);
+        if (!lim) {
+            d = resolve_term_fx(scf[0] - cb[icb][0]) +
+                resolve_term_fx(scf[1] - cb[icb][1]) +
+                resolve_term_fx(scf[2] - cb[icb][2]);
+
+            if (d >= dmax)
+                continue;
+
+            for (int i = 3; i < 8; i++)
+                d += resolve_term_fx(scf[i] - cb[icb][i]);
+
+        } else {
+            for (int i = 0; i < 8; i++) {
+                int32_t di = scf[i] - cb[icb][i];
+                di = di > 0x3fffff ? 0x3fffff : di < -0x3fffff ? -0x3fffff : di;
+                d += resolve_term_fx(di);
+            }
         }
 
-        if (icb == 0 || dlfcb < dlfcb_max)
-            *lfcb_idx = icb, dlfcb_max = dlfcb;
-
-        if (icb == 0 || dhfcb < dhfcb_max)
-            *hfcb_idx = icb, dhfcb_max = dhfcb;
+        if (d < dmax)
+            idx = icb, dmax = d;
     }
+
+    return idx;
+}
+
+static inline uint32_t resolve_term_fx(int32_t d)
+{
+    d <<= 8;
+    return (uint32_t)fx_mulh(d, d);
 }
 
 /**
@@ -1350,8 +1384,12 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     int32_t corr = 0, energy = 0;
     int npulses = 0;
 
+    /* xs[i] 5 / xs_sum as 2 xs[i] 5 times the reciprocal of 2 xs_sum rounded up: exact for xs[i] <= xs_sum, xs[i] < 2^12,
+     * xs_sum < 2^16 (checked over the whole range) */
+    uint32_t xs_rcp = xs_sum ? UINT32_MAX / (2 * (uint32_t)xs_sum) + 1 : 0;
+
     for (int i = 0; i < 16; i++) {
-        c[3][i] = xs_sum ? (xs[i] * (6 - 1)) / xs_sum : 0;
+        c[3][i] = (int32_t)mulhu32((uint32_t)(xs[i] * 2 * (6 - 1)), xs_rcp);
         npulses += c[3][i];
         corr    += c[3][i] * xs[i];
         energy  += c[3][i] * c[3][i];
@@ -1428,9 +1466,11 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
 
     /* --- Add sign --- */
 
-    for (int j = 0; j < 16; j++)
+    for (int j = 0; j < 16; j++) {
+        int32_t m = x[j] >> 31;
         for (int i = 0; i < 4; i++)
-            c[i][j] = x[j] < 0 ? -c[i][j] : c[i][j];
+            c[i][j] = (c[i][j] ^ m) - m;
+    }
 }
 
 /**
@@ -1509,7 +1549,7 @@ static void band_gains_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *scf_
         int n = t >> 19;
         int k = (t >> 13) & 63;
         uint32_t f = (uint32_t)t & 0x1fff;
-        uint32_t v = exp2_q30[k] + (uint32_t)(((uint64_t)(exp2_q30[k+1] - exp2_q30[k]) * f) >> 13);
+        uint32_t v = exp2_q30[k] + mulhu32((exp2_q30[k+1] - exp2_q30[k]) << 6, f << 13);
 
         if (n >= 31 || (n == 30 && v > 2147483520u))
             gq[ib] = 2147483520;
@@ -1591,6 +1631,12 @@ static inline int fx_bitlen64(uint64_t v)
 static inline int32_t fx_mulh(int32_t a, int32_t b)
 {
     return (int32_t)(((int64_t)a * b) >> 32);
+}
+
+/* high 32 bits of an unsigned 32 x 32 product (one mulhu on RV32IM) */
+static inline uint32_t mulhu32(uint32_t a, uint32_t b)
+{
+    return (uint32_t)(((uint64_t)a * b) >> 32);
 }
 
 /* a / d rounded to nearest, d > 0 */
