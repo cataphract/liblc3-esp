@@ -754,18 +754,21 @@ LC3_HOT static void fill_noise(enum lc3_dt dt, enum lc3_bandwidth bw,
     int i, z = 0;
 
     for (i = 6 * (1 + dt) - w; i < LC3_MIN(nq, bw_stop); i++) {
-        z = x[i] ? 0 : z + 1;
-        if (z > 2*w) {
+        if (x[i]) {
+            z = 0;
+        } else if (++z > 2*w) {
             nf_seed = (13849 + nf_seed*31821) & 0xffff;
             x[i - w] = nf_seed & 0x8000 ? -s : s;
         }
     }
 
-    for ( ; i < bw_stop + w; i++)
-        if (++z > 2*w) {
-            nf_seed = (13849 + nf_seed*31821) & 0xffff;
-            x[i - w] = nf_seed & 0x8000 ? -s : s;
-        }
+    /* beyond nq all values are zero: noise from the sample that makes
+     * the run longer than 2 w */
+
+    for (i = LC3_MAX(i, i + 2*w - z); i < bw_stop + w; i++) {
+        nf_seed = (13849 + nf_seed*31821) & 0xffff;
+        x[i - w] = nf_seed & 0x8000 ? -s : s;
+    }
 }
 
 /**
@@ -1475,6 +1478,99 @@ int32_t lc3_spec_gain_log2_fx(enum lc3_srate sr, int nbytes, int g_idx)
 }
 
 /**
+ * Local copy of the arithmetic coder and of the accumulator read state,
+ * kept in registers while a decoding loop runs
+ */
+struct dfx_reader {
+    unsigned low, range, error;
+    const uint8_t *p_fw, *end;
+    unsigned av;
+    int an;
+};
+
+static inline void dfx_load(const lc3_bits_t *bits, struct dfx_reader *r)
+{
+    r->low = bits->ac.low;
+    r->range = bits->ac.range;
+    r->error = bits->ac.error;
+    r->p_fw = bits->buffer.p_fw;
+    r->end = bits->buffer.end;
+    r->av = bits->accu.v;
+    r->an = bits->accu.n;
+}
+
+static inline void dfx_store(lc3_bits_t *bits, const struct dfx_reader *r)
+{
+    bits->ac.low = r->low;
+    bits->ac.range = r->range;
+    bits->ac.error = r->error;
+    bits->buffer.p_fw = (uint8_t *)r->p_fw;
+    bits->accu.v = r->av;
+    bits->accu.n = r->an;
+}
+
+/**
+ * Get a bit, as lc3_get_bit()
+ */
+__attribute__((always_inline))
+static inline int dfx_get_bit(lc3_bits_t *bits, struct dfx_reader *r)
+{
+    if (r->an < LC3_ACCU_BITS) {
+        int v = (r->av >> r->an) & 1;
+        r->an++;
+        return v;
+    }
+
+    bits->accu.v = r->av;
+    bits->accu.n = r->an;
+    int v = lc3_get_bits_generic(bits, 1);
+    r->av = bits->accu.v;
+    r->an = bits->accu.n;
+    return v;
+}
+
+/**
+ * Get arithmetic coder symbol, as lc3_get_symbol()
+ */
+__attribute__((always_inline))
+static inline unsigned dfx_get_symbol(
+    struct dfx_reader *r, const struct lc3_ac_model *model)
+{
+    const struct lc3_ac_symbol *symbols = model->s;
+    unsigned range = (r->range >> 10) & 0xffff;
+    unsigned low = r->low;
+
+    r->error |= (low >= (range << 10));
+    if (r->error)
+        low = 0;
+
+    int s = 0;
+
+    if (low >= range * symbols[1].low) {
+        s = 16;
+        if (low < range * symbols[s].low) {
+            s >>= 1;
+            s -= low < range * symbols[s].low ? 4 : -4;
+            s -= low < range * symbols[s].low ? 2 : -2;
+            s -= low < range * symbols[s].low ? 1 : -1;
+            s -= low < range * symbols[s].low;
+        }
+
+        low -= range * symbols[s].low;
+    }
+
+    range *= symbols[s].range;
+
+    for ( ; range < 0x10000; range <<= 8)
+        low = ((low << 8) | (r->p_fw < r->end ? *(r->p_fw++) : 0)) & 0xffffff;
+
+    r->low = low;
+    r->range = range;
+
+    return s;
+}
+
+/**
  * Get quantized spectrum, as get_quantized(), values in Q4
  */
 static int get_quantized_dfx(lc3_bits_t *bits,
@@ -1484,9 +1580,11 @@ static int get_quantized_dfx(lc3_bits_t *bits,
     bool high_rate = resolve_modes(sr, nbytes, NULL);
     int ne = lc3_ne(dt, sr);
 
-    *nf_seed = 0;
-
+    unsigned seed = 0;
     uint8_t state = 0;
+    struct dfx_reader r;
+
+    dfx_load(bits, &r);
 
     for (int i = 0, h = 0; h < 2; h++) {
         const uint8_t (*lut_coeff)[4] = lc3_spectrum_lookup[high_rate][h];
@@ -1498,23 +1596,32 @@ static int get_quantized_dfx(lc3_bits_t *bits,
             int u = 0, v = 0;
             int k = 0, shl = 0;
 
-            unsigned s = lc3_get_symbol(bits, lc3_spectrum_models + lut[k]);
+            unsigned s = dfx_get_symbol(&r, lc3_spectrum_models + lut[k]);
+
+            if (s == 0) {
+                x[i+0] = x[i+1] = 0;
+                state = (state << 4) + 1;
+                continue;
+            }
 
             if (lsb_mode && s >= 16) {
-                s = lc3_get_symbol(bits, lc3_spectrum_models + lut[++k]);
+                s = dfx_get_symbol(&r, lc3_spectrum_models + lut[++k]);
                 shl++;
             }
 
             for ( ; s >= 16 && shl < 14; shl++) {
-                u |= lc3_get_bit(bits) << shl;
-                v |= lc3_get_bit(bits) << shl;
+                u |= dfx_get_bit(bits, &r) << shl;
+                v |= dfx_get_bit(bits, &r) << shl;
 
                 k += (k < 3);
-                s  = lc3_get_symbol(bits, lc3_spectrum_models + lut[k]);
+                s  = dfx_get_symbol(&r, lc3_spectrum_models + lut[k]);
             }
 
-            if (s >= 16)
+            if (s >= 16) {
+                dfx_store(bits, &r);
+                *nf_seed = seed;
                 return -1;
+            }
 
             int a = s % 4;
             int b = s / 4;
@@ -1522,15 +1629,17 @@ static int get_quantized_dfx(lc3_bits_t *bits,
             u |= a << shl;
             v |= b << shl;
 
-            x[i+0] = (u && lc3_get_bit(bits) ? -u : u) * 16;
-            x[i+1] = (v && lc3_get_bit(bits) ? -v : v) * 16;
+            x[i+0] = (u && dfx_get_bit(bits, &r) ? -u : u) * 16;
+            x[i+1] = (v && dfx_get_bit(bits, &r) ? -v : v) * 16;
 
-            *nf_seed = (*nf_seed + (u & 0x7fff) * (i  )
-                                 + (v & 0x7fff) * (i+1)) & 0xffff;
+            seed += (u & 0x7fff) * (i  ) + (v & 0x7fff) * (i+1);
 
             state = (state << 4) + (k > 1 ? 12 + k : 1 + (a + b) * (k + 1));
         }
     }
+
+    dfx_store(bits, &r);
+    *nf_seed = seed;
 
     return 0;
 }
@@ -1540,18 +1649,24 @@ static int get_quantized_dfx(lc3_bits_t *bits,
  */
 static void get_residual_dfx(lc3_bits_t *bits, int nbits, int32_t *x, int n)
 {
+    struct dfx_reader r;
+
+    dfx_load(bits, &r);
+
     for (int i = 0; i < n && nbits > 0; i++) {
 
         if (x[i] == 0)
             continue;
 
-        if (lc3_get_bit(bits) == 0)
+        if (dfx_get_bit(bits, &r) == 0)
             x[i] -= x[i] < 0 ? 5 : 3;
         else
             x[i] += x[i] > 0 ? 5 : 3;
 
         nbits--;
     }
+
+    dfx_store(bits, &r);
 }
 
 /**
@@ -1602,16 +1717,19 @@ static void fill_noise_dfx(enum lc3_dt dt, enum lc3_bandwidth bw,
     int i, z = 0;
 
     for (i = 6 * (1 + dt) - w; i < LC3_MIN(nq, bw_stop); i++) {
-        z = x[i] ? 0 : z + 1;
-        if (z > 2*w) {
+        if (x[i]) {
+            z = 0;
+        } else if (++z > 2*w) {
             nf_seed = (13849 + nf_seed*31821) & 0xffff;
             x[i - w] = nf_seed & 0x8000 ? -s : s;
         }
     }
 
-    for ( ; i < bw_stop + w; i++)
-        if (++z > 2*w) {
-            nf_seed = (13849 + nf_seed*31821) & 0xffff;
-            x[i - w] = nf_seed & 0x8000 ? -s : s;
-        }
+    /* beyond nq all values are zero: noise from the sample that makes
+     * the run longer than 2 w */
+
+    for (i = LC3_MAX(i, i + 2*w - z); i < bw_stop + w; i++) {
+        nf_seed = (13849 + nf_seed*31821) & 0xffff;
+        x[i - w] = nf_seed & 0x8000 ? -s : s;
+    }
 }
