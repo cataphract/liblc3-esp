@@ -23,9 +23,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-/* 0 (default): only the fast integer encoder (lc3_fast_encode 1) and decoder (lc3_fast_decode 1) are compiled in;
- * lc3_setup_encoder() and lc3_setup_decoder() return NULL for any configuration they do not serve. 1: the reference
- * float encoder and decoder are compiled in as well (tests). See include/lc3_fast.h. */
 /* The state of the encoder leaves out what only the reference float encoder uses (LTPF analysis, time and spectrum
  * buffers) when the build says it has no reference paths: LC3_REFERENCE_PATHS defined as 0. A header seen without
  * the definition (a build that does not pass it to every file that includes lc3.h) keeps the full state, so the
@@ -38,6 +35,9 @@
 #define LC3_STATE_COMPACT 0
 #endif
 
+/* 0 (default): only the fast integer encoder (lc3_fast_encode 1) and decoder (lc3_fast_decode 1) are compiled in;
+ * lc3_setup_encoder() and lc3_setup_decoder() return NULL for any configuration they do not serve. 1: the reference
+ * float encoder and decoder are compiled in as well (tests). See include/lc3_fast.h. */
 #ifndef LC3_REFERENCE_PATHS
 #define LC3_REFERENCE_PATHS 0
 #endif
