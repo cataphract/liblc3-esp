@@ -1,0 +1,17 @@
+# CONFIG_LC3_ENCODER_LTPF_IN_IRAM: keep the pitch analysis (LTPF) of the fast encoder in internal RAM.
+# The archive name is filled in by CMakeLists.txt (configure_file); entries are <object>:<function>.
+[mapping:lc3_enc_ltpf]
+archive: lib@COMPONENT_NAME@.a
+entries:
+    ltpf:lc3_ltpf_null_gain (noflash)
+    ltpf:lc3_ltpf_analyse_fx (noflash)
+    ltpf:resample_12k8_fx (noflash)
+    ltpf:resample_6k4 (noflash)
+    ltpf:scale_down_fx (noflash)
+    ltpf:correlate_fx (noflash)
+    ltpf:dot_fx (noflash)
+    ltpf:normalize_fx (noflash)
+    ltpf:detect_pitch_fx (noflash)
+    ltpf:refine_pitch_fx (noflash)
+    ltpf:interpolate_corr_fx (noflash)
+    ltpf:interpolate (noflash)

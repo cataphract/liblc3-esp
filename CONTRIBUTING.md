@@ -19,7 +19,7 @@ git merge -X subtree=liblc3 vX.Y.Z -m "Merge liblc3 vX.Y.Z into liblc3/"
 Resolve conflicts using the lists of changed upstream code in docs/fast-encoder.md and docs/fast-decoder.md. Then:
 
 1. Set `UPSTREAM_BASE` in `test/run.sh` to the full commit hash of the release.
-2. `sh test/run.sh` and `sh test_apps/build.sh` must both pass. Fix `linker.lf.in` if upstream renamed a function.
+2. `sh test/run.sh` and `sh test_apps/build.sh` must both pass. Fix the `linker*.lf.in` files if upstream renamed a function.
 3. Set `version` in `idf_component.yml` to `X.Y.Z~N`, add its entry to CHANGELOG.md, and update the base commit and
    the modified files in NOTICE.
 4. Commit, tag and push `master` and the tag. Git refuses `~` in a tag name, so version `X.Y.Z~N` is tagged `vX.Y.Z-N`

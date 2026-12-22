@@ -65,12 +65,12 @@ ESP32-H2 at 96 MHz, `test_apps/h2_bench`, mean cycles per frame (all channels), 
 
 | case | H2 cycles | instructions, mean | worst |
 | --- | --- | --- | --- |
-| 48 kHz stereo music, 10 ms, 120 B | 356k | 300k | 361k |
-| 48 kHz stereo speech, 10 ms, 120 B | 362k | 304k | 368k |
-| 48 kHz stereo music, 7.5 ms, 90 B | 289k | 242k | 294k |
+| 48 kHz stereo music, 10 ms, 120 B | 354k | 300k | 361k |
+| 48 kHz stereo speech, 10 ms, 120 B | 360k | 304k | 368k |
+| 48 kHz stereo music, 7.5 ms, 90 B | 287k | 242k | 294k |
 | 32 kHz mono music, 10 ms, 80 B | | 178k | 217k |
 | 24 kHz mono speech, 10 ms, 60 B | | 156k | 181k |
-| 16 kHz mono speech, 10 ms, 40 B | 146k | 128k | 148k |
+| 16 kHz mono speech, 10 ms, 40 B | 150k | 128k | 148k |
 | 8 kHz mono speech, 10 ms, 30 B | | 102k | 116k |
 
 The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 kHz case.
@@ -81,9 +81,9 @@ The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 
 | --- | --- | --- |
 | instructions per frame, 48 kHz stereo music, 120 B | 300k | 299k |
 | instructions per frame, mono at 32, 24, 16, 8 kHz | 178k, 156k, 128k, 102k | 112k, 93k, 71k, 52k |
-| H2 cycles per frame, 48 kHz stereo music, 120 B | 356k | 352k |
-| H2 cycles per frame, 16 kHz mono speech | 146k | 85k |
-| code in internal RAM | 22.0 kB | 18.8 kB |
+| H2 cycles per frame, 48 kHz stereo music, 120 B | 354k | 352k |
+| H2 cycles per frame, 16 kHz mono speech | 150k | 85k |
+| code in internal RAM (default placement; with LTPF in internal RAM 22.0 kB) | 19.0 kB | 18.8 kB |
 | flash | 78.6 kB | 73.7 kB |
 | state per channel, 48 kHz, 10 ms | 1348 B | 656 B |
 | state per channel, 16 kHz, 10 ms | 868 B | 256 B |

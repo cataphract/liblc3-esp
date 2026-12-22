@@ -15,7 +15,8 @@ a committed baseline (`test/bench_check.py`). They fail when a figure is above i
   and flags of the ESP32-C6. The count is the same on every run. It does not contain flash cache misses and pipeline
   stalls: a change of code placement or of memory accesses needs the board benchmark.
 * The sizes are those of the codec library alone, from the linker maps of `c6_encode` (encoder only) and `h2_bench`
-  (encoder and decoder; `h2_bench_iram` with `CONFIG_LC3_DECODER_HOT_IN_IRAM`). Flash is the size in the image, with
+  (encoder and decoder; `h2_bench_iram` with all per-frame code in internal
+  RAM: `CONFIG_LC3_DECODER_HOT_IN_IRAM` and `CONFIG_LC3_ENCODER_LTPF_IN_IRAM`). Flash is the size in the image, with
   the code and data that are copied to internal RAM.
 * The `_noltpf` cases are the encoder without `CONFIG_LC3_ENCODER_LTPF`.
 * Stereo cases count both channels. State is per channel.

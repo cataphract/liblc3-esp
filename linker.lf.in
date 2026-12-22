@@ -2,7 +2,7 @@
 # that encoding does not wait on the flash cache it shares with the rest of the application. Everything else (the
 # reference float code, the setup and table-building code, the big window and twiddle tables) stays in flash. The
 # functions and tables the fast decoder shares with the encoder (fft, unquantize_fx, the arithmetic-coder tables) are
-# listed here.
+# listed here. TNS and LTPF have their own options and files: linker_tns.lf.in, linker_ltpf.lf.in.
 # The archive name is filled in by CMakeLists.txt (configure_file); entries are <object>:<function or table>.
 [mapping:lc3_enc_hot]
 archive: lib@COMPONENT_NAME@.a
@@ -38,21 +38,3 @@ entries:
     sns:log2_fx (noflash)
     sns:enumerate (noflash)
     sns:enum_mvpq (noflash)
-    ltpf:lc3_ltpf_null_gain (noflash)
-    ltpf:lc3_ltpf_analyse_fx (noflash)
-    ltpf:resample_12k8_fx (noflash)
-    ltpf:resample_6k4 (noflash)
-    ltpf:scale_down_fx (noflash)
-    ltpf:correlate_fx (noflash)
-    ltpf:dot_fx (noflash)
-    ltpf:normalize_fx (noflash)
-    ltpf:detect_pitch_fx (noflash)
-    ltpf:refine_pitch_fx (noflash)
-    ltpf:interpolate_corr_fx (noflash)
-    ltpf:interpolate (noflash)
-    tns:lc3_tns_analyze_fx (noflash)
-    tns:autocorr_fx (noflash)
-    tns:reflection_fx (noflash)
-    tns:quantize_rc_fx (noflash)
-    tns:headroom_shift_fx (noflash)
-    tns:forward_filtering_fx (noflash)

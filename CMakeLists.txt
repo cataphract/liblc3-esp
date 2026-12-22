@@ -18,10 +18,18 @@ set(lc3_srcs
 )
 
 # Per-function IRAM/DRAM placement of the code and tables that run every frame (linker.lf.in for the encoder,
-# linker_dec.lf.in for the decoder). The archive name depends on the component name, so the fragments are generated.
+# linker_tns.lf.in and linker_ltpf.lf.in for its TNS and LTPF, linker_dec.lf.in for the decoder). The archive name depends on the component name, so the fragments are generated.
 if(CONFIG_LC3_ENCODER_HOT_IN_IRAM)
     configure_file(linker.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker.lf" @ONLY)
     set(lc3_ldfragments "${CMAKE_CURRENT_BINARY_DIR}/linker.lf")
+endif()
+if(CONFIG_LC3_ENCODER_TNS_IN_IRAM)
+    configure_file(linker_tns.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker_tns.lf" @ONLY)
+    list(APPEND lc3_ldfragments "${CMAKE_CURRENT_BINARY_DIR}/linker_tns.lf")
+endif()
+if(CONFIG_LC3_ENCODER_LTPF_IN_IRAM)
+    configure_file(linker_ltpf.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker_ltpf.lf" @ONLY)
+    list(APPEND lc3_ldfragments "${CMAKE_CURRENT_BINARY_DIR}/linker_ltpf.lf")
 endif()
 if(CONFIG_LC3_DECODER_HOT_IN_IRAM)
     configure_file(linker_dec.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker_dec.lf" @ONLY)

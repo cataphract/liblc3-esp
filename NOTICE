@@ -25,8 +25,8 @@ Modified upstream files, all under liblc3/:
 Added files, Copyright 2026 cataphract, Apache-2.0:
   liblc3/src/mdct_fx.c, liblc3/src/mdct_fx.h   integer MDCT and inverse MDCT
   liblc3/src/tables_fx.c, liblc3/src/tables_fx.h   compact arithmetic-coder tables
-  CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_dec.lf.in, include/lc3_fast.h, test/, test_apps/,
-  docs/
+  CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_tns.lf.in, linker_ltpf.lf.in, linker_dec.lf.in,
+  include/lc3_fast.h, test/, test_apps/, docs/
 
 Audio excerpts in test/perceptual/excerpts/ and test/bench_data/ (test material only, not part of the library; not covered by the
 Apache-2.0 licence of the code).

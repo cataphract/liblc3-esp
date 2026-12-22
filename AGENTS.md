@@ -30,7 +30,8 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
   and PCM hashes with the pinned upstream commit.
 * No float in the per-frame code of the fast encoder and decoder; the target has no FPU.
 * The fast encoder's bitstream changes only on purpose: compare the streams of `test/encode_dump.c` before and after.
-* If a per-frame function is renamed or split, update `linker.lf.in` (encoder) or `linker_dec.lf.in` (decoder) and
+* If a per-frame function is renamed or split, update `linker.lf.in`, `linker_tns.lf.in` or `linker_ltpf.lf.in`
+  (encoder) or `linker_dec.lf.in` (decoder) and
   check that `test_apps/build.sh` passes: a stale entry silently moves the function to flash.
 * C files: public functions first, then helpers. Match the style of the file you edit; do not reformat.
 * Every FreeRTOS task is created with `xTaskCreatePinnedToCore`.
