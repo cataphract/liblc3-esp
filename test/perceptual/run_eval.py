@@ -28,8 +28,9 @@ the fast encoder judged through the reference decoder (encode 1, decode 0), the 
 encoder's streams (encode 0, decode 1) and both fast (encode 1, decode 1).
 
 Per item and condition it writes WORK/results/COND/ITEM.json with: SNR, segSNR, LSD (the definitions of
-test/quality.c, per channel, averaged over L and R), SNR against the baseline's decoded output, PEAQ basic ODG and
-its MOVs, the 2f-model MMS computed from those MOVs, and the ViSQOL v3 audio-mode MOS-LQO.
+test/quality.c, per channel, averaged over L and R), SNR against the baseline's decoded output, the ODG of
+PEAQ advanced ("odg") and of PEAQ basic ("odg_basic") with the MOVs of the latter, the 2f-model MMS computed from those
+MOVs, and the ViSQOL v3 audio-mode MOS-LQO.
 """
 import concurrent.futures
 import json
@@ -123,7 +124,7 @@ def run_job(job):
     cfg, cond, item, codec = job
     work = cfg["work"]
     res_path = os.path.join(work, "results", cond["name"], item + ".json")
-    if os.path.exists(res_path):
+    if os.path.exists(res_path) and "odg_basic" in json.load(open(res_path)):   # has the ODG of PEAQ advanced
         return cond["name"] + "/" + item + " (cached)"
     dec_dir = os.path.join(work, "decoded", cond["name"])
     os.makedirs(dec_dir, exist_ok=True)
@@ -225,15 +226,20 @@ def peaq(cfg, ref_wav, test_wav):
     env = dict(os.environ)
     if cfg.get("peaq_plugin_dir"):
         env["GST_PLUGIN_PATH"] = cfg["peaq_plugin_dir"]
-    p = subprocess.run([cfg["peaq"], ref_wav, test_wav], capture_output=True, text=True, env=env, check=True)
-    odg = float(re.search(r"Objective Difference Grade: (-?[0-9.]+)", p.stdout).group(1))
+
+    def run(*opts):
+        p = subprocess.run([cfg["peaq"], *opts, ref_wav, test_wav], capture_output=True, text=True, env=env, check=True)
+        return p.stdout, float(re.search(r"Objective Difference Grade: (-?[0-9.]+)", p.stdout).group(1))
+
+    _, odg = run("--advanced")
+    out, odg_basic = run()
     movs = {}
     for name in MOV_NAMES:
-        m = re.search(r"^\s*" + re.escape(name) + r": (-?[0-9.]+)", p.stdout, re.M)
+        m = re.search(r"^\s*" + re.escape(name) + r": (-?[0-9.]+)", out, re.M)
         movs[name] = float(m.group(1))
     # 2f-model (Kastner and Herre, 2019): MMS from AvgModDiff1 and ADB of PEAQ basic, 0-100 scale
     mms = 56.1345 / (1 + (-0.0282 * movs["AvgModDiff1B"] - 0.8628) ** 2) - 27.1451 * movs["ADBB"] + 86.3515
-    return {"odg": odg, "mms_2f": float(mms), "movs": movs}
+    return {"odg": odg, "odg_basic": odg_basic, "mms_2f": float(mms), "movs": movs}
 
 
 def visqol(cfg, ref_wav, test_wav):

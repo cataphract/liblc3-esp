@@ -48,22 +48,26 @@ Decoders share no per-frame state.
 
 The fast paths show no measurable quality loss against the reference (0.01 ODG
 is within noise). Test set: 22 items of up to 20 s of EBU SQAM, Creative Commons
-music and orchestra (committed as FLAC), PEAQ basic ODG from GstPEAQ.
+music and orchestra (committed as FLAC), PEAQ advanced ODG from GstPEAQ.
 
 Encoder (streams decoded by the reference decoder, 48 kHz; the streams carry no
 LTPF and no TNS). ODG, mean over the items (worst item):
 
 | frame, bytes per channel | reference encoder | fast encoder |
 | --- | --- | --- |
-| 10 ms, 120 B | -0.222 (-0.718) | -0.212 (-0.698) |
-| 7.5 ms, 90 B | -0.270 (-0.775) | -0.246 (-0.732) |
+| 10 ms, 120 B | -0.181 (-0.361) | -0.239 (-0.666) |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.269 (-0.992) |
+
+The fast encoder's streams are valid LC3, but it does not pass the encoder tests of the Bluetooth LC3 test suite: without
+TNS and LTPF, sharp attacks (castanets) and voiced sound at low rates score worse than the reference. The fast decoder passes
+the decoder tests at 8 to 48 kHz.
 
 Decoder (decoding the reference encoder's streams to 16-bit PCM):
 
 | condition | ODG reference decoder | ODG fast decoder | SNR fast vs reference, mean / worst item | max deviation |
 | --- | --- | --- | --- | --- |
-| 48 kHz stereo, 120 B | -0.222 | -0.222 | 85.3 / 75.0 dB | 6 LSB |
-| 16 kHz mono, 40 B | -2.359 | -2.357 | 85.2 / 74.3 dB | 1 LSB |
+| 48 kHz stereo, 120 B | -0.181 | -0.181 | 85.3 / 75.0 dB | 6 LSB |
+| 16 kHz mono, 40 B (PEAQ basic) | -2.359 | -2.357 | 85.2 / 74.3 dB | 1 LSB |
 
 Details and measurement methods: [docs/fast-encoder.md](docs/fast-encoder.md),
 [docs/fast-decoder.md](docs/fast-decoder.md).

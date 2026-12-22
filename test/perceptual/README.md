@@ -44,7 +44,7 @@ image's (`peaq`, `visqol`, `$VISQOL_MODEL`).
 
 `docker/quality-tools/Dockerfile` (details in its README) builds, at pinned upstream commits:
 
-* GstPEAQ (LGPL): the plugin and the `peaq` command-line tool, basic version. `run_eval.py` reads the ODG and the 11
+* GstPEAQ (LGPL): the plugin and the `peaq` command-line tool. `run_eval.py` runs its advanced and basic versions, and reads the ODG of both and the 11
   model output variables from the tool's output, so the build patches `src/peaq.c` to turn its console output on.
 * ViSQOL v3, built with bazel (`bazel build :visqol -c opt`), with the audio-mode model `libsvm_nu_svr_model.txt`. Its
   pffft dependency (bitbucket.org/jpommier/pffft) no longer exists; the Dockerfile takes the pinned commit from Software

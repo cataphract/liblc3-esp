@@ -15,13 +15,13 @@ import numpy as np
 from scipy import stats
 
 # metric key, label, True if higher is better
-METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("mms_2f", "2f MMS", True),
+METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("odg_basic", "basic ODG", True), ("mms_2f", "2f MMS", True),
            ("snr", "SNR dB", True), ("segsnr", "segSNR dB", True), ("lsd", "LSD dB", False)]
 
 # acceptance gate of a condition against the baseline
 GATE = {
-    "odg_mean": -0.05,      # mean delta ODG >= -0.05
-    "odg_item": -0.15,      # no item worse than -0.15 ODG
+    "odg_mean": -0.05,      # mean delta ODG (PEAQ advanced) >= -0.05
+    "odg_item": -0.07,      # no item worse than -0.07 ODG (the LC3 test suite's limit with GstPEAQ)
     "visqol_ci": True,      # MOS-LQO: the 95 % CI of the mean delta must include values >= -noise
     "snr_mean": -0.5,       # mean SNR loss <= 0.5 dB
     "segsnr_mean": -0.5,    # mean segSNR loss <= 0.5 dB
@@ -85,7 +85,7 @@ def summarize(work, base, conds, gate=False, items=False):
         print()
 
     if items:
-        for key, lab, _ in METRICS[:2] + METRICS[3:4]:
+        for key, lab, _ in METRICS[:2] + METRICS[4:5]:
             print(f"Per item {lab}:\n")
             print("| item | " + " | ".join(c for c in [base] + conds) + " |")
             print("|---|" + "---|" * (1 + len(conds)))

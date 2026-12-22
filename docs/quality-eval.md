@@ -32,9 +32,12 @@ The four useful conditions:
 
 ### Metrics
 
-* PEAQ basic version (ITU-R BS.1387), ODG, from GstPEAQ. The 11 model output variables are kept as well.
+* PEAQ advanced version (ITU-R BS.1387), ODG, from GstPEAQ: the model the LC3 test suite judges encoders with, and the
+  one the gate uses.
+* PEAQ basic version, ODG and its 11 model output variables. Reported, not gated: it does not hear the pre-echo of an
+  encoder without TNS (section 5).
 * The 2f-model (Kastner and Herre, 2019): MMS = 56.1345 / (1 + (-0.0282 AvgModDiff1 - 0.8628)^2) - 27.1451 ADB +
-  86.3515 from the PEAQ variables. It is reported but not gated; it exceeds 100 close to transparency (ADB < 0).
+  86.3515 from the variables of PEAQ basic. It is reported but not gated; it exceeds 100 close to transparency (ADB < 0).
 * ViSQOL v3 in audio mode (default SVR model), MOS-LQO.
 * SNR, segmental SNR (20 ms segments, clamped to -10..35 dB) and 20-band log-spectral distance, with the definitions of
   `test/quality.c`, skipping the first 20000 and last 3000 samples, per channel, averaged over left and right; plus
@@ -49,7 +52,7 @@ The four useful conditions:
 | quantity (paired over the items) | limit |
 | --- | --- |
 | mean dODG | >= -0.05 |
-| worst single item dODG | >= -0.15 |
+| worst single item dODG | >= -0.07, the limit of the LC3 test suite with GstPEAQ (which also fails an item that scores better) |
 | dMOS-LQO | upper end of the 95 % CI of the mean >= -0.02 (the noise of the tool, `VISQOL_NOISE`) |
 | mean dSNR, mean dsegSNR | >= -0.5 dB |
 | mean dLSD | <= +0.1 dB |
@@ -65,20 +68,20 @@ losses (add a reference condition with the same `loss`), not the loss-free one.
 * Ranking: the reference encoder at falling bytes per frame (10 ms, 48 kHz, 22 items) must be ordered the same way by
   every model. It is (FACT):
 
-| reference at | ODG mean | ODG worst | MOS-LQO mean | MOS-LQO worst | 2f MMS | SNR dB | segSNR dB | LSD dB |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 120 B (96 kbit/s) | -0.222 | -0.718 | 4.674 | 4.566 | 106.4 | 31.56 | 31.43 | 0.729 |
-| 100 B (80 kbit/s) | -0.484 | -1.161 | 4.632 | 4.381 | 86.7 | 24.96 | 27.09 | 0.969 |
-| 80 B (64 kbit/s) | -0.718 | -1.834 | 4.575 | 4.131 | 77.7 | 21.83 | 24.63 | 1.235 |
-| 60 B (48 kbit/s) | -1.147 | -2.567 | 4.483 | 3.810 | 68.6 | 19.37 | 22.20 | 1.580 |
-| 40 B (32 kbit/s) | -2.099 | -3.372 | 4.312 | 3.335 | 55.9 | 16.73 | 19.20 | 2.302 |
+| reference at | ODG mean | ODG worst | basic ODG mean | basic ODG worst | MOS-LQO mean | MOS-LQO worst | 2f MMS | SNR dB | segSNR dB | LSD dB |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 120 B (96 kbit/s) | -0.181 | -0.361 | -0.222 | -0.718 | 4.674 | 4.566 | 106.4 | 31.56 | 31.43 | 0.729 |
+| 100 B (80 kbit/s) | -0.411 | -0.746 | -0.484 | -1.161 | 4.632 | 4.381 | 86.7 | 24.96 | 27.09 | 0.969 |
+| 80 B (64 kbit/s) | -0.800 | -1.325 | -0.718 | -1.834 | 4.575 | 4.131 | 77.7 | 21.83 | 24.63 | 1.235 |
+| 60 B (48 kbit/s) | -1.472 | -2.194 | -1.147 | -2.567 | 4.483 | 3.810 | 68.6 | 19.37 | 22.20 | 1.580 |
+| 40 B (32 kbit/s) | -2.682 | -3.544 | -2.099 | -3.372 | 4.312 | 3.335 | 55.9 | 16.73 | 19.20 | 2.302 |
 
 * Noise: the models are deterministic (same files, same score), so their noise is measured against irrelevant input
   changes: each item encoded twice with different +-1 LSB triangular dither (the `dither` seed of a condition). For
-  the reference encoder at 120 B: ODG standard deviation per item 0.015 (largest difference 0.096), MOS-LQO 0.0025
+  the reference encoder at 120 B: ODG standard deviation per item 0.002 (largest difference 0.008), basic ODG 0.014 (0.096), MOS-LQO 0.0025
   (largest 0.009), SNR 0.023 dB (FACT).
-* Consequences: a mean ODG difference over 22 items resolves to about +-0.01; one item can move by up to about 0.1 ODG
-  for no perceptual reason, so the item limit is -0.15, outside that noise. ViSQOL is quiet but insensitive at
+* Consequences: the item limit of -0.07 ODG is well outside the noise of PEAQ advanced. PEAQ basic moves by up to
+  about 0.1 on one item for no perceptual reason. ViSQOL is quiet but insensitive at
   this quality (96 to 80 kbit/s costs only 0.04 MOS-LQO), so it is a weak gate here and PEAQ carries the decision
   (judgement, GUESS).
 * GstPEAQ states that it does not meet the BS.1387 conformance requirements; its authors report results close to the
@@ -107,8 +110,8 @@ Expanding, extending and rebuilding the excerpts: [test/perceptual/README.md](..
 * with `--gate`, the gate of section 1 with PASS or FAIL per condition. `--items` adds per-item tables.
 
 Read it in this order: identical items (a decoder that is exact on an item scores exactly the same), the worst item
-difference (the limit that fails first), then the mean with its CI. A mean inside +-0.01 ODG is noise (section 2); a
-single item beyond 0.1 ODG is worth a listen. SNR and LSD do not reward what the ear rewards (the fast encoder drops
+difference (the limit that fails first), then the mean with its CI. An item inside +-0.01 ODG is noise (section 2); one
+beyond 0.07 fails. SNR and LSD do not reward what the ear rewards (the fast encoder drops
 LTPF and TNS and scores higher in SNR), so the PEAQ rows decide.
 
 ## 5. Results
@@ -119,10 +122,12 @@ decoder rows. ODG is the mean over the items, the worst item in brackets.
 
 Fast encoder against the reference encoder (FACT; `docs/fast-encoder.md` has the same figures):
 
-| frame, bytes per channel | reference | fast | fast minus reference, per item |
-| --- | --- | --- | --- |
-| 10 ms, 120 B | -0.222 (-0.718, harpsichord) | -0.212 (-0.698) | mean +0.010, worst -0.111 (glockenspiel) |
-| 7.5 ms, 90 B | -0.270 (-0.775, harpsichord) | -0.246 (-0.732) | mean +0.024, worst -0.074 (castanets) |
+| frame, bytes per channel | reference | fast | fast minus reference, per item | gate | basic ODG, fast minus reference |
+| --- | --- | --- | --- | --- | --- |
+| 10 ms, 120 B | -0.181 (-0.361) | -0.239 (-0.666, castanets) | mean -0.058, worst -0.481 (castanets) | FAIL | mean +0.010, worst -0.111 |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.269 (-0.992, castanets) | mean -0.042, worst -0.764 (castanets) | FAIL | mean +0.024, worst -0.074 |
+
+The fast encoder fails: without TNS it spreads the noise of an attack over the frame. PEAQ basic does not show it.
 
 The reference encoder's other scores at 10 ms, 120 B are in the table of section 2 (MOS-LQO 4.674, SNR 31.56 dB).
 
@@ -130,9 +135,9 @@ Fast decoder against the reference decoder, on the reference encoder's streams, 
 
 | lost frames | ODG reference | ODG fast | largest item difference | MOS-LQO reference | MOS-LQO fast |
 | --- | --- | --- | --- | --- | --- |
-| 0 % | -0.222 | -0.222 | 0.002 | 4.674 | 4.674 |
-| 1 % | -0.740 | -0.741 | 0.012 | 4.666 | 4.666 |
-| 5 % | -1.492 | -1.493 | 0.035 | 4.640 | 4.640 |
+| 0 % | -0.181 | -0.181 | 0.001 | 4.674 | 4.674 |
+| 1 % | -0.228 | -0.228 | 0.003 | 4.666 | 4.666 |
+| 5 % | -0.295 | -0.295 | 0.001 | 4.640 | 4.640 |
 
 The fast decoder's 16-bit output is within 6 LSB of the reference decoder's (3 LSB with 5 % lost frames), 85.3 dB SNR
 on average and 74.8 dB on the worst item. The lost frames are the same pseudo-random set for the reference and the
@@ -141,15 +146,14 @@ differ between the two documents by up to 0.02 ODG on the mean; both show no dif
 kHz mono decoder scores in `docs/fast-decoder.md` were taken after resampling the output to 48 kHz for PEAQ (ViSQOL in
 speech mode); that step is not part of these scripts.
 
-Reading: every decoder difference is inside the noise of section 2. The fast encoder's mean ODG is slightly above the
-reference's; its worst items (glockenspiel at 10 ms, castanets at 7.5 ms) lose 0.111 and 0.074 ODG, within the item
-limit. The fast encoder and the fast decoder pass the gate at both frame durations. Only the 120 B and 90 B points were
+Reading: every decoder difference is inside the noise of section 2. The fast decoder passes the
+gate at both frame durations; the fast encoder fails it at both, on the items with sharp attacks. Only the 120 B and 90 B points were
 evaluated.
 
 ## 6. Limits
 
 * The gate is evaluated on 22 items of music and speech at 48 kHz; it says nothing about other material or the lower
   sampling rates, which the accuracy tests of `test/run.sh` cover instead.
-* PEAQ basic and ViSQOL are models; neither replaces a listening test.
+* PEAQ and ViSQOL are models; neither replaces a listening test.
 * Nothing here measures CPU, flash or RAM; see the README, `docs/fast-encoder.md`, `docs/fast-decoder.md` and
   `docs/iram-options.md`.
