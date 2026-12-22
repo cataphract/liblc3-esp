@@ -164,6 +164,9 @@ PEAQ advanced, in either direction. It ran with GstPEAQ and the `elc3` and `dlc3
 
 This is not a qualification: that takes the SIG's own process.
 
+To run them with your own copy of the software: `sh test/conformance/run.sh ZIP`
+([test/conformance/README.md](../test/conformance/README.md)).
+
 ## 7. Limits
 
 * The gate is evaluated on 22 items of music and speech at 48 kHz; it says nothing about other material or the lower

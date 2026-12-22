@@ -167,6 +167,9 @@ sh test_apps/build.sh   # ESP-IDF 5.5.6: esp32c6 builds of test_apps/c6_encode a
 The perceptual evaluation is separate: `sh test/perceptual/run.sh` (needs only docker, not part of CI), see
 [test/perceptual/README.md](test/perceptual/README.md).
 
+`sh test/conformance/run.sh ZIP` runs the LC3 conformance test software of the Bluetooth SIG, with docker and your own
+copy of it (it cannot be distributed here), see [test/conformance/README.md](test/conformance/README.md).
+
 ## License
 
 Apache-2.0. liblc3 is Copyright 2022 Google LLC; our changes are marked in the

@@ -15,6 +15,9 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
   baseline (`--update`) only for an increase that is wanted, and give the reason in the commit message.
 * `sh test/perceptual/run.sh`: PEAQ / ViSQOL quality gate against the reference paths (needs only docker, about a
   minute; test/perceptual/README.md). Run it when the output of the fast encoder or decoder changes; not in CI.
+* `sh test/conformance/run.sh ZIP`: the LC3 conformance tests of the Bluetooth SIG (docker, and the user's own copy of the
+  software). Run it when the output of the fast encoder changes: the margin is small. Not in CI. Never commit the software,
+  its files or an image with it: the licence forbids distributing them. Do not download it without the user's consent.
 
 ## Rules
 
