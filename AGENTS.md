@@ -7,9 +7,9 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
 * `sh test/run.sh`: host gate (gcc, git). Must pass before every commit.
 * `sh test_apps/build.sh`: esp32c6 and esp32h2 builds, IRAM and memory size check, needs ESP-IDF 5.5.6 in the environment
   (`. $IDF_PATH/export.sh`). Must pass before every commit. Never flash from here.
-* `sh test/qemu/run.sh`: instructions per frame, codec state, table heap and stack in qemu-riscv32, against
+* `sh test/qemu/run.sh`: instructions per frame, codec state, heap (tables, peak, stable use) and stack in qemu-riscv32, against
   `test/qemu/baseline.json`; in CI. Needs the ESP-IDF environment and `sh test/qemu/build_qemu.sh` once.
-* `python test_apps/bench_board.py PORT BUILD_DIR`: cycles on an ESP32-H2, against `test_apps/bench_board_h2.json`;
+* `python test_apps/bench_board.py PORT BUILD_DIR`: cycles, heap and stack on an ESP32-H2, against `test_apps/bench_board_h2.json`;
   the only script that flashes a board, not in CI.
 * The benchmark limits are +2 % for CPU, RAM and code in internal RAM, +5 % for flash (docs/benchmarks.md). Update a
   baseline (`--update`) only for an increase that is wanted, and give the reason in the commit message.

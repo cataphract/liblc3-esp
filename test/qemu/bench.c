@@ -1,7 +1,9 @@
 /* bench DT_US RATE CHANNELS NBYTES INPUT : runs the fast encoder (built with LC3_ENCODER) on interleaved s16 PCM, or
  * the fast decoder (built with LC3_DECODER) on frames of NBYTES per channel. The count.c plugin counts the
  * instructions between bench_start and bench_stop, one interval per frame of all channels. Prints a hash of the
- * output, the size of the state of one channel, the heap the setup allocates for tables, and the stack used. */
+ * output, the size of the state of one channel, the heap the setup allocates for tables, the stack used, and the heap
+ * of all channels, state included: the peak at any moment, and the use at the end, after all frames and a second setup
+ * (stable). Linked with --wrap for malloc, calloc and realloc. */
 #include <malloc.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,10 +20,13 @@ __attribute__((noinline)) void bench_start(void) { asm volatile(""); }
 __attribute__((noinline)) void bench_stop(void) { asm volatile(""); }
 static void frame(void);
 static void on_stack(void (*f)(void), uint32_t *top);
+static int setup(int dt, int rate);
+static unsigned heap_used(void);
 static void feed(const void *data, int n);
 static long sys(long n, long a, long b, long c, long d);
 
 static uint8_t in[1 << 20];
+static size_t heap_base, heap_peak;
 static uint32_t stack[STACK_WORDS];   /* the codec runs on this painted stack */
 static uint64_t hash = 1469598103934665603ull;
 static void *codec[2];
@@ -46,21 +51,13 @@ int main(int argc, char **argv)
     int step = nbytes * channels;
     unsigned state = lc3_decoder_size(dt, rate);
 #endif
+    heap_base = heap_peak = mallinfo().uordblks;
     for (int c = 0; c < channels; c++)
         codec[c] = malloc(state);
-    size_t before = mallinfo().uordblks;
-    for (int c = 0; c < channels; c++) {
-#if LC3_ENCODER
-        codec[c] = lc3_setup_encoder(dt, rate, 0, codec[c]);
-#else
-        codec[c] = lc3_setup_decoder(dt, rate, 0, codec[c]);
-#endif
-        if (!codec[c]) {
-            printf("setup failed\n");
-            return 1;
-        }
-    }
-    unsigned tables = mallinfo().uordblks - before;
+    unsigned states = heap_used();
+    if (!setup(dt, rate))
+        return 1;
+    unsigned tables = heap_used() - states;
     for (int i = 0; i < STACK_WORDS; i++)
         stack[i] = PAINT;
     int frames = 0;
@@ -75,12 +72,34 @@ int main(int argc, char **argv)
         feed(pcm, ns * channels * 2);
 #endif
     }
+    if (!setup(dt, rate))
+        return 1;
+    pos = in;
+    frame();
+    unsigned stable = heap_used();
     int unused = 0;
     while (stack[unused] == PAINT)
         unused++;
-    printf("hash %08lx%08lx frames %d state %u tables %u stack %d\n", (unsigned long)(hash >> 32), (unsigned long)hash,
-           frames, state, tables, (STACK_WORDS - unused) * 4);
+    printf("hash %08lx%08lx frames %d state %u tables %u stack %d peak %u stable %u\n",
+           (unsigned long)(hash >> 32), (unsigned long)hash, frames, state, tables, (STACK_WORDS - unused) * 4,
+           (unsigned)(heap_peak - heap_base), stable);
     return 0;
+}
+
+static int setup(int dt, int rate)
+{
+    for (int c = 0; c < channels; c++) {
+#if LC3_ENCODER
+        codec[c] = lc3_setup_encoder(dt, rate, 0, codec[c]);
+#else
+        codec[c] = lc3_setup_decoder(dt, rate, 0, codec[c]);
+#endif
+        if (!codec[c]) {
+            printf("setup failed\n");
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static void frame(void)
@@ -101,6 +120,23 @@ static void on_stack(void (*f)(void), uint32_t *top)
     asm volatile("mv %0, sp\n mv sp, %1\n jalr %2\n mv sp, %0" : "=&r"(old) : "r"(new), "r"(fn)
         : "ra", "t0", "t1", "t2", "t3", "t4", "t5", "t6", "a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "memory");
 }
+
+static unsigned heap_used(void) { return mallinfo().uordblks - heap_base; }
+
+static void *note_peak(void *p)
+{
+    size_t used = mallinfo().uordblks;
+    if (used > heap_peak)
+        heap_peak = used;
+    return p;
+}
+
+void *__real_malloc(size_t n);
+void *__real_calloc(size_t k, size_t n);
+void *__real_realloc(void *p, size_t n);
+void *__wrap_malloc(size_t n) { return note_peak(__real_malloc(n)); }
+void *__wrap_calloc(size_t k, size_t n) { return note_peak(__real_calloc(k, n)); }
+void *__wrap_realloc(void *p, size_t n) { return note_peak(__real_realloc(p, n)); }
 
 static void feed(const void *data, int n)
 {

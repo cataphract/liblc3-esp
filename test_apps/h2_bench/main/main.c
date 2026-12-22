@@ -1,10 +1,13 @@
 /* Times the fast encoder and decoder on the recordings of test/bench_data and prints, for every case and round, the
- * cycles per frame (all channels), a hash of the output and the memory used. ../bench_board.py flashes and reads it. */
+ * cycles per frame (all channels), a hash of the output and the memory used. The heap figures count the state of all
+ * channels and every table allocated so far, those of the earlier cases included: the peak at any moment, and the use
+ * after the last round (stable); from the first pass over the cases. ../bench_board.py flashes and reads it. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_cpu.h"
+#include "esp_heap_caps.h"
 #include "esp_system.h"
 #include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
@@ -40,6 +43,7 @@ static const struct bcase cases[] = {
 };
 
 static void run_case(void *arg);
+static int heap_figures[sizeof cases / sizeof *cases][2];   /* peak, stable */
 static TaskHandle_t main_task;
 
 void app_main(void)
@@ -65,12 +69,17 @@ static void run_case(void *arg)
     const struct bcase *c = arg;
     static int16_t pcm[960];
     static uint8_t bs[2][120];
+    static int tables;   /* heap the tables of the earlier cases hold */
+    static struct { uint64_t hash; uint32_t n, mean, max; } res[ROUNDS];
+    int *heap = heap_figures[c - cases];
     void *cod[2] = { 0 };
     int ns = lc3_frame_samples(c->dt, c->sr), step = c->enc ? ns * c->ch * 2 : c->nb * c->ch;
     unsigned state = c->enc ? lc3_encoder_size(c->dt, c->sr) : lc3_decoder_size(c->dt, c->sr);
+    int free0 = esp_get_free_heap_size();
+    heap_caps_monitor_local_minimum_free_size_start();
     for (int i = 0; i < c->ch; i++)
         cod[i] = malloc(state);
-    size_t heap0 = esp_get_free_heap_size();
+    int states = free0 - (int)esp_get_free_heap_size();
     for (int r = 0; r < ROUNDS; r++) {
         for (int i = 0; i < c->ch; i++)
             if (!cod[i] || !(c->enc ? (void *)lc3_setup_encoder(c->dt, c->sr, 0, cod[i])
@@ -100,11 +109,24 @@ static void run_case(void *arg)
             if ((n & 15) == 15)
                 vTaskDelay(1);
         }
-        printf("BENCH %s round %d frames %lu mean %lu worst %lu hash %016llx state %u tables %d stack %u\n", c->name, r,
-               (unsigned long)n, (unsigned long)(sum / n), (unsigned long)max, (unsigned long long)h, state,
-               (int)(heap0 - esp_get_free_heap_size()), (unsigned)(STACK - uxTaskGetStackHighWaterMark(NULL)));
+        res[r].hash = h;
+        res[r].n = n;
+        res[r].mean = sum / n;
+        res[r].max = max;
     }
+    int used = free0 - (int)esp_get_free_heap_size();
+    unsigned stack = STACK - uxTaskGetStackHighWaterMark(NULL);
+    if (!heap[0]) {
+        heap[0] = tables + free0 - (int)heap_caps_get_minimum_free_size(MALLOC_CAP_DEFAULT);
+        heap[1] = tables + used;
+        tables += used - states;
+    }
+    for (int r = 0; r < ROUNDS; r++)   /* after the measurements: printf allocates */
+        printf("BENCH %s round %d frames %lu mean %lu worst %lu hash %016llx state %u stack %u peak %d stable %d\n",
+               c->name, r, (unsigned long)res[r].n, (unsigned long)res[r].mean, (unsigned long)res[r].max,
+               (unsigned long long)res[r].hash, state, stack, heap[0], heap[1]);
 done:
+    heap_caps_monitor_local_minimum_free_size_stop();
     free(cod[0]);
     free(cod[1]);
     xTaskNotifyGive(main_task);

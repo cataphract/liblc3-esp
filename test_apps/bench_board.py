@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Runs test_apps/h2_bench on an ESP32-H2 and fails if the mean cycles per frame of a case are more than 2 % above
-bench_board_h2.json (the worst frame depends on interrupts and flash cache misses: it is printed, not judged).
+"""Runs test_apps/h2_bench on an ESP32-H2 and fails if the mean cycles per frame, the heap (peak, stable use) or the
+stack of a case are more than 2 % above bench_board_h2.json (the worst frame depends on interrupts and flash cache misses: it is printed, not judged).
 
     python test_apps/bench_board.py PORT BUILD_DIR [--update]
 
@@ -57,10 +57,12 @@ def read_run(port):
 def parse(lines):
     rounds = {}
     for line in lines:
-        m = re.search(r"BENCH (\S+) round \d+ frames \d+ mean (\d+) worst (\d+) hash (\w+)", line)
+        m = re.search(r"BENCH (\S+) round \d+ frames \d+ mean (\d+) worst (\d+) hash (\w+) state \d+ "
+                      r"stack (\d+) peak (\d+) stable (\d+)", line)
         if m:
-            rounds.setdefault(m[1], []).append((int(m[2]), int(m[3]), m[4]))
-    return {name: {"mean cycles": sum(x[0] for x in r) // len(r), "worst": max(x[1] for x in r), "hash": r[0][2]}
+            rounds.setdefault(m[1], []).append((int(m[2]), int(m[3]), m[4], int(m[5]), int(m[6]), int(m[7])))
+    return {name: {"mean cycles": sum(x[0] for x in r) // len(r), "worst": max(x[1] for x in r), "stack": r[0][3],
+                   "heap peak": r[0][4], "heap stable": r[0][5], "hash": r[0][2]}
             for name, r in rounds.items()}
 
 

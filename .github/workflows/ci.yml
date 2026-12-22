@@ -30,7 +30,7 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: . $IDF_PATH/export.sh && sh test_apps/build.sh
 
-  # instructions per frame, codec state, table heap and stack against test/qemu/baseline.json
+  # instructions per frame, codec state, heap (tables, peak, stable use) and stack against test/qemu/baseline.json
   bench:
     runs-on: ubuntu-latest
     container:

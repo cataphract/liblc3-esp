@@ -1,5 +1,5 @@
 #!/bin/sh
-# Counts the RISC-V instructions of the fast encoder and decoder per frame, and their state, table heap and stack, on
+# Counts the RISC-V instructions of the fast encoder and decoder per frame, and their state, heap (tables, peak, stable use) and stack, on
 # the recordings of test/bench_data, and fails if a figure is above baseline.json by more than its limit
 # (test/bench_check.py). The code is built with the compiler and flags of the ESP32-C6 and runs in qemu-riscv32.
 #   sh test/qemu/run.sh [--update]      --update writes the measured figures to baseline.json
@@ -23,7 +23,7 @@ for m in enc dec; do
         -fstrict-volatile-bitfields -fno-jump-tables -fno-tree-switch-conversion \
         -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=0 $parts \
         -I"$ROOT/include" -I"$ROOT/liblc3/include" -I"$ROOT/liblc3/src" "$HERE/bench.c" "$ROOT"/liblc3/src/*.c \
-        -nostartfiles -static -Wl,--gc-sections -lm -o "$WORK/$m.elf"
+        -nostartfiles -static -Wl,--gc-sections,--wrap=malloc,--wrap=calloc,--wrap=realloc -lm -o "$WORK/$m.elf"
 done
 
 # run NAME enc|dec FRAME_US RATE CHANNELS BYTES INPUT
@@ -57,11 +57,12 @@ res = {}
 for count in sorted(glob.glob(sys.argv[1] + "/*.count")):
     name = os.path.basename(count)[:-6]
     c = re.match(r"frames (\d+) mean (\d+) worst (\d+)", open(count).read())
-    o = re.match(r"hash (\w+) frames (\d+) state (\d+) tables (\d+) stack (\d+)", open(count[:-6] + ".out").read())
+    o = re.match(r"hash (\w+) frames (\d+) state (\d+) tables (\d+) stack (\d+) peak (\d+) stable (\d+)",
+                 open(count[:-6] + ".out").read())
     if not c or not o or c[1] != o[2] or c[1] == "0":
         sys.exit(f"{name}: the benchmark did not complete")
     res[name] = {"mean instructions": int(c[2]), "worst instructions": int(c[3]), "state": int(o[3]),
-                 "tables": int(o[4]), "stack": int(o[5]), "hash": o[1]}
+                 "tables": int(o[4]), "stack": int(o[5]), "heap peak": int(o[6]), "heap stable": int(o[7]), "hash": o[1]}
 json.dump(res, sys.stdout, indent=1)
 P
 python3 "$ROOT/test/bench_check.py" "$HERE/baseline.json" "$WORK/results.json" "$@"

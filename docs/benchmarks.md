@@ -6,10 +6,10 @@ a committed baseline (`test/bench_check.py`). They fail when a figure is above i
 | figure | limit | measured by | baseline | in CI |
 | --- | --- | --- | --- | --- |
 | instructions per frame, mean and worst frame | +2 % | `test/qemu/run.sh` | `test/qemu/baseline.json` | job `bench` |
-| codec state, heap for tables, stack | +2 % | `test/qemu/run.sh` | `test/qemu/baseline.json` | job `bench` |
+| codec state, stack, heap: tables, peak, stable use | +2 % | `test/qemu/run.sh` | `test/qemu/baseline.json` | job `bench` |
 | code in internal RAM, static RAM | +2 % | `test_apps/build.sh` | `test_apps/sizes_baseline.json` | job `esp32c6` |
 | flash | +5 % | `test_apps/build.sh` | `test_apps/sizes_baseline.json` | job `esp32c6` |
-| cycles per frame, mean | +2 % | `test_apps/bench_board.py` | `test_apps/bench_board_h2.json` | no, needs an ESP32-H2 |
+| cycles per frame, mean; stack, heap peak and stable use | +2 % | `test_apps/bench_board.py` | `test_apps/bench_board_h2.json` | no, needs an ESP32-H2 |
 
 * CI has no board, so it judges CPU time by the instructions that qemu-riscv32 executes for code built with the compiler
   and flags of the ESP32-C6. The count is the same on every run. It does not contain flash cache misses and pipeline
@@ -18,6 +18,9 @@ a committed baseline (`test/bench_check.py`). They fail when a figure is above i
   (encoder and decoder; `h2_bench_iram` with `CONFIG_LC3_DECODER_HOT_IN_IRAM`). Flash is the size in the image, with
   the code and data that are copied to internal RAM.
 * Stereo cases count both channels. State is per channel.
+* Heap peak is the largest heap use at any moment of setup and coding. Stable use is the heap in use at the end, after
+  all frames and a new setup of the same configuration, so memory that leaks counts in it. Both include the state of all
+  channels and the tables; on the board also the tables of the earlier cases, which stay allocated.
 * An output hash that differs from the baseline is reported but is no failure.
 
 `--update` on any of the three commands writes the measured figures to the baseline.
