@@ -40,7 +40,7 @@ there is no fallback.
 
 | switch | 1 (default) | 0 |
 | --- | --- | --- |
-| `lc3_fast_encode` | integer encoder: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded rate; no LTPF, no TNS | upstream encoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
+| `lc3_fast_encode` | integer encoder: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded rate | upstream encoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
 | `lc3_fast_decode` | integer decoder: 7.5 and 10 ms frames, PCM rate equal to the coded rate | upstream decoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
 
 Encoders share static scratch: `lc3_encode()` calls must not run concurrently.
@@ -50,17 +50,17 @@ The fast paths show no measurable quality loss against the reference (0.01 ODG
 is within noise). Test set: 22 items of up to 20 s of EBU SQAM, Creative Commons
 music and orchestra (committed as FLAC), PEAQ advanced ODG from GstPEAQ.
 
-Encoder (streams decoded by the reference decoder, 48 kHz; the streams carry no
-LTPF and no TNS). ODG, mean over the items (worst item):
+Encoder (streams decoded by the reference decoder, 48 kHz). ODG, mean over the
+items (worst item):
 
 | frame, bytes per channel | reference encoder | fast encoder |
 | --- | --- | --- |
-| 10 ms, 120 B | -0.181 (-0.361) | -0.239 (-0.666) |
-| 7.5 ms, 90 B | -0.227 (-0.471) | -0.269 (-0.992) |
+| 10 ms, 120 B | -0.181 (-0.361) | -0.178 (-0.346) |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.221 (-0.452) |
 
-The fast encoder's streams are valid LC3, but it does not pass the encoder tests of the Bluetooth LC3 test suite: without
-TNS and LTPF, sharp attacks (castanets) and voiced sound at low rates score worse than the reference. The fast decoder passes
-the decoder tests at 8 to 48 kHz.
+The fast encoder and decoder pass the encoder, decoder and encoder-decoder tests of the Bluetooth LC3 conformance
+software (V1.0.10) at 8, 16, 24, 32 and 48 kHz, 7.5 and 10 ms (run with GstPEAQ; not a qualification). See
+[docs/quality-eval.md](docs/quality-eval.md).
 
 Decoder (decoding the reference encoder's streams to 16-bit PCM):
 
@@ -137,7 +137,7 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | --- | --- | --- |
 | `CONFIG_LC3_ENCODER`, `CONFIG_LC3_DECODER` | n | build the encoder / decoder API; without one, its functions are not defined and only its code leaves the image |
 | `CONFIG_LC3_REFERENCE_PATHS` | n | add the float reference encoder and decoder (for tests); without it only the fast paths are built |
-| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code and arithmetic-coder tables in internal RAM, +26.0 kB (`linker.lf.in`) |
+| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code and arithmetic-coder tables in internal RAM, +32.2 kB (`linker.lf.in`) |
 | `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +10.9 kB (`linker_dec.lf.in`) |
 
 A component that uses the codec selects what it needs (`select LC3_ENCODER`,

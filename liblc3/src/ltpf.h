@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: declaration of the integer LTPF synthesis for the fast decoder. */
+/* Modified by cataphract, 2026: declarations of the integer LTPF synthesis for the fast decoder and analysis for the fast encoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -53,6 +53,24 @@ typedef struct lc3_ltpf_data {
  */
 bool lc3_ltpf_analyse(enum lc3_dt dt, enum lc3_srate sr,
     lc3_ltpf_analysis_t *ltpf, const int16_t *x, lc3_ltpf_data_t *data);
+
+/**
+ * LTPF analysis of the fast encoder, in integers, for 7.5 and 10 ms frames
+ * work            Working buffer of LC3_LTPF_ANALYSE_FX_WORK samples
+ *
+ * The decisions are those of lc3_ltpf_analyse(), except for values within
+ * rounding of a threshold or of one another.
+ */
+#define LC3_LTPF_ANALYSE_FX_WORK  ( 4 + 404 + 180 + 2*128 )
+
+bool lc3_ltpf_analyse_fx(enum lc3_dt dt, enum lc3_srate sr,
+    lc3_ltpf_analysis_fx_t *ltpf, const int16_t *x, lc3_ltpf_data_t *data, int16_t *work);
+
+/**
+ * True when the decoder filters frames of `nbytes` with a null gain: the
+ * analysis has no effect
+ */
+bool lc3_ltpf_null_gain(enum lc3_dt dt, enum lc3_srate sr, int nbytes);
 
 /**
  * LTPF disable

@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER; compact encoder state. */
+/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER; encoder state of the fast encoder (integer LTPF analysis), compact encoder state. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -137,6 +137,16 @@ typedef struct lc3_ltpf_analysis {
     int tc;
 } lc3_ltpf_analysis_t;
 
+/* The same for the fast encoder: the 12.8 KHz samples before the next frame, normalized correlations in Q15 */
+typedef struct lc3_ltpf_analysis_fx {
+    struct lc3_ltpf_hp50_state hp50;
+    int16_t x_12k8[276];
+    int16_t nc[2];
+    int16_t pitch;
+    int8_t tc;
+    bool active, idle;
+} lc3_ltpf_analysis_fx_t;
+
 typedef struct lc3_spec_analysis {
     float nbits_off;
     int nbits_spare;
@@ -150,6 +160,7 @@ struct lc3_encoder {
 #if !LC3_STATE_COMPACT
     lc3_ltpf_analysis_t ltpf;
 #endif
+    lc3_ltpf_analysis_fx_t ltpf_fx;
     lc3_spec_analysis_t spec;
 
     int xt_off, xs_off, xd_off;
@@ -157,14 +168,12 @@ struct lc3_encoder {
     float x[1];
 };
 
-/* Compact state (fast encoder only): the last LC3_ENCODER_FAST_HIST samples of the previous frame (int16) and the
+/* Compact state (fast encoder only): the last LC3_NT samples of the previous frame (int16) and the
  * delay line of the MDCT (LC3_ND int16); the frame samples, the spectrum and the quantized spectrum live in scratch
  * buffers shared by all encoders */
-#define LC3_ENCODER_FAST_HIST  6
-
 #if LC3_STATE_COMPACT
 #define LC3_ENCODER_BUFFER_COUNT(dt_us, sr_hz) \
-    ( LC3_ENCODER_FAST_HIST / 2 + ( LC3_ND(dt_us, sr_hz) + 1 ) / 2 )
+    ( LC3_NT(sr_hz) / 2 + ( LC3_ND(dt_us, sr_hz) + 1 ) / 2 )
 #else
 #define LC3_ENCODER_BUFFER_COUNT(dt_us, sr_hz) \
     ( ( LC3_NS(dt_us, sr_hz) + LC3_NT(sr_hz) ) / 2 + \

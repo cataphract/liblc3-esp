@@ -1543,8 +1543,9 @@ static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw, const int32_
         }
     }
 
-    /* nf = 8 - (int)(16 * sum_float / ns + 0.5), with sum_float = sum / 16 */
-    int nf = ns ? 8 - (int)((2 * sum + ns) / (2 * ns)) : 8;
+    /* nf = 8 - (int)(16 * sum_float / ns + 0.5), with sum_float = (sum + ns / 2) / 16: the quantizer truncates the
+     * values to Q4, half a unit on average, which would set the level of the noise too low */
+    int nf = ns ? 8 - (int)((sum + ns) / ns) : 8;
 
     return big >> 12 ? 0 : LC3_CLIP(nf, 0, 7);
 }

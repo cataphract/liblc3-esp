@@ -1,31 +1,31 @@
 {
  "enc48s_music": {
-  "mean cycles": 300260,
+  "mean cycles": 355847,
   "stack": 3228,
-  "heap peak": 6456,
-  "heap stable": 6456,
-  "hash": "f78ccca0013ec959"
+  "heap peak": 7840,
+  "heap stable": 7840,
+  "hash": "573b8e5961ed4ba5"
  },
  "enc48s_speech": {
-  "mean cycles": 298728,
+  "mean cycles": 361900,
   "stack": 3228,
-  "heap peak": 6456,
-  "heap stable": 6456,
-  "hash": "18227d429adbe049"
+  "heap peak": 7840,
+  "heap stable": 7840,
+  "hash": "b7016dd5486c108b"
  },
  "enc48s_75_music": {
-  "mean cycles": 243064,
+  "mean cycles": 288891,
   "stack": 3228,
-  "heap peak": 10596,
-  "heap stable": 10596,
-  "hash": "f8106f486c038abb"
+  "heap peak": 11980,
+  "heap stable": 11980,
+  "hash": "6a4cf1d9d281833c"
  },
  "enc16m_speech": {
-  "mean cycles": 72547,
-  "stack": 3100,
-  "heap peak": 11388,
-  "heap stable": 11388,
-  "hash": "5f06a8ec0fcc1f95"
+  "mean cycles": 146248,
+  "stack": 3228,
+  "heap peak": 12000,
+  "heap stable": 12000,
+  "hash": "c65d552b54256f55"
  },
  "dec48s_music": {
   "mean cycles": 217390,

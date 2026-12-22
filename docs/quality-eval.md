@@ -35,7 +35,7 @@ The four useful conditions:
 * PEAQ advanced version (ITU-R BS.1387), ODG, from GstPEAQ: the model the LC3 test suite judges encoders with, and the
   one the gate uses.
 * PEAQ basic version, ODG and its 11 model output variables. Reported, not gated: it does not hear the pre-echo of an
-  encoder without TNS (section 5).
+  encoder without TNS (castanets at 10 ms, 120 B: +0.10 ODG against the reference in basic, -0.48 in advanced).
 * The 2f-model (Kastner and Herre, 2019): MMS = 56.1345 / (1 + (-0.0282 AvgModDiff1 - 0.8628)^2) - 27.1451 ADB +
   86.3515 from the variables of PEAQ basic. It is reported but not gated; it exceeds 100 close to transparency (ADB < 0).
 * ViSQOL v3 in audio mode (default SVR model), MOS-LQO.
@@ -111,8 +111,8 @@ Expanding, extending and rebuilding the excerpts: [test/perceptual/README.md](..
 
 Read it in this order: identical items (a decoder that is exact on an item scores exactly the same), the worst item
 difference (the limit that fails first), then the mean with its CI. An item inside +-0.01 ODG is noise (section 2); one
-beyond 0.07 fails. SNR and LSD do not reward what the ear rewards (the fast encoder drops
-LTPF and TNS and scores higher in SNR), so the PEAQ rows decide.
+beyond 0.07 fails. SNR and LSD do not reward what the ear rewards (an encoder without LTPF and TNS scores higher in
+SNR), so the PEAQ rows decide.
 
 ## 5. Results
 
@@ -124,10 +124,8 @@ Fast encoder against the reference encoder (FACT; `docs/fast-encoder.md` has the
 
 | frame, bytes per channel | reference | fast | fast minus reference, per item | gate | basic ODG, fast minus reference |
 | --- | --- | --- | --- | --- | --- |
-| 10 ms, 120 B | -0.181 (-0.361) | -0.239 (-0.666, castanets) | mean -0.058, worst -0.481 (castanets) | FAIL | mean +0.010, worst -0.111 |
-| 7.5 ms, 90 B | -0.227 (-0.471) | -0.269 (-0.992, castanets) | mean -0.042, worst -0.764 (castanets) | FAIL | mean +0.024, worst -0.074 |
-
-The fast encoder fails: without TNS it spreads the noise of an attack over the frame. PEAQ basic does not show it.
+| 10 ms, 120 B | -0.181 (-0.361) | -0.178 (-0.346, cut_and_run) | mean +0.003, worst -0.034 (soprano) | PASS | mean +0.008, worst -0.004 |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.221 (-0.452, cut_and_run) | mean +0.006, worst -0.024 (soprano) | PASS | mean +0.010, worst -0.015 |
 
 The reference encoder's other scores at 10 ms, 120 B are in the table of section 2 (MOS-LQO 4.674, SNR 31.56 dB).
 
@@ -147,10 +145,26 @@ kHz mono decoder scores in `docs/fast-decoder.md` were taken after resampling th
 speech mode); that step is not part of these scripts.
 
 Reading: every decoder difference is inside the noise of section 2. The fast decoder passes the
-gate at both frame durations; the fast encoder fails it at both, on the items with sharp attacks. Only the 120 B and 90 B points were
+gate at both frame durations, and so does the fast encoder. Only the 120 B and 90 B points were
 evaluated.
 
-## 6. Limits
+## 6. Bluetooth LC3 conformance tests
+
+The LC3 conformance software of the Bluetooth SIG (V1.0.10, from the SIG's web site; its licence forbids distributing
+it, so nothing of it is here) compares an encoder, a decoder, or both with the SIG's reference on 9 items, plus
+band-limited signals and noise above 20 kHz. A test fails when an item scores over 0.06 ODG away from the reference in
+PEAQ advanced, in either direction. It ran with GstPEAQ and the `elc3` and `dlc3` tools of `liblc3/tools`. The tests at
+44.1 kHz were left out: these tools do not take that rate.
+
+| tests, 7.5 and 10 ms, 8 to 48 kHz | passed | largest item difference |
+| --- | --- | --- |
+| encoder | 15 of 15 | 0.05 |
+| encoder and decoder | 15 of 15 | 0.05 |
+| decoder | 15 of 15 | |
+
+This is not a qualification: that takes the SIG's own process.
+
+## 7. Limits
 
 * The gate is evaluated on 22 items of music and speech at 48 kHz; it says nothing about other material or the lower
   sampling rates, which the accuracy tests of `test/run.sh` cover instead.

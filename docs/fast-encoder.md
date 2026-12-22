@@ -12,7 +12,8 @@ reference encoder, bit-exact with upstream (checked by `test/run.sh`, built only
 | MDCT | float | Q31 FFT, int32 output in Q4 (value x 16) (`lc3_mdct_forward_fx_q4`, `src/mdct_fx.c`) |
 | PCM rate above the coded rate | MDCT at the PCM rate, coefficients of the coded band kept and scaled | the same in integers: the scale `sqrt(ns / ns_pcm)` as a Q31 constant (`rescale_fx` in `lc3.c`) |
 | band energies, bandwidth detection | float | integer (`energy_fx`, `bwdet_fx`) |
-| LTPF, TNS | analysed | off: the frames carry no pitch data and no TNS filter, and stay valid LC3 for any decoder |
+| LTPF analysis | float correlations | integer (`lc3_ltpf_analyse_fx`); left out, with no pitch signalled, at bitrates where the filter of the decoder has a null gain (48 kHz from 110 B in 10 ms, 83 B in 7.5 ms) |
+| TNS analysis and filter | float | integer (`lc3_tns_analyze_fx`): normalized autocorrelation, Schur recursion, lattice |
 | SNS analysis | float | integer, on every frame, gains in Q20 (`lc3_sns_analyze_fx`) |
 | spectral shaping, quantisation, coding | float | int32 Q4 (`lc3_spec_analyze_fx`, `lc3_spec_encode_fx`) |
 
@@ -27,9 +28,13 @@ control (a few soft-float operations, `lc3_spec_analyze_fx`).
 
 Host gate (`sh test/run.sh`, gcc):
 
-* Integer MDCT against the float MDCT, 7.5 and 10 ms, 16 to 48 kHz: 81.2 to 82.0 dB SNR (floor 60 dB).
+* Integer MDCT against the float MDCT, 7.5 and 10 ms, 16 to 48 kHz: 91.0 to 92.3 dB SNR (floor 60 dB).
 * Integer SNS analysis against the float one: same bitstream data on 99.84 % (7.5 ms) and 99.69 % (10 ms) of the
   frames (`test/sns_accuracy.c`).
+* Integer TNS analysis against the float one: same filters on over 99.6 % of the frames that use one, never more than
+  one quantization step away; filtered spectrum within 99 dB (`test/tns_accuracy.c`).
+* Integer LTPF analysis against the float one, on frames that are not quiet: same pitch flag and same activation on at
+  least 99.9 %, pitch index within 1 on at least 99.9 % (`test/ltpf_accuracy.c`).
 * Quality gate (`test/quality.c`): fast against reference encoder, both decoded by the reference decoder, 4 generated
   signals (music, speech, noise, sweep) x 8 configurations (10 ms: 48 kHz 120 and 100 B, 44.1 kHz PCM coded as
   48 kHz 130 and 100 B, 24 kHz 60 B, 16 kHz 40 B; 7.5 ms: 48 kHz 90 B, 16 kHz 30 B).
@@ -39,23 +44,38 @@ Host gate (`sh test/run.sh`, gcc):
 
 Corpus: 22 items of 20 s, the guitar item 16 s (14 EBU SQAM tracks with female and male speech, 6 Creative Commons
 music tracks, 2 orchestral excerpts of Holst's Mars; committed as FLAC in `test/perceptual/excerpts/`), two mono encoders per stereo item, every stream decoded by the reference decoder. PEAQ
-advanced ODG from GstPEAQ at 48 kHz; SNR against the original for 16 kHz.
+advanced ODG from GstPEAQ at 48 kHz. The lower rates are covered by the conformance tests (quality-eval.md, section 6).
 
 | condition | reference | fast | fast minus reference, per item |
 | --- | --- | --- | --- |
-| 48 kHz, 10 ms, 120 B | ODG -0.181 (worst item -0.361) | ODG -0.239 (-0.666) | ODG mean -0.058, worst -0.481 (castanets) |
-| 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.269 (-0.992) | ODG mean -0.042, worst -0.764 (castanets) |
-| 16 kHz, 10 ms, 40 B | SNR 18.69 dB | SNR 21.32 dB | SNR worst -0.57 dB |
-| 16 kHz, 7.5 ms, 30 B | SNR 17.72 dB | SNR 20.07 dB | SNR worst -0.44 dB |
-| 48 kHz PCM coded at 16, 24, 32 kHz, 7.5 and 10 ms | | | SNR mean +1.76 to +4.26 dB, worst -0.16 to -0.67 dB |
+| 48 kHz, 10 ms, 120 B | ODG -0.181 (worst item -0.361) | ODG -0.178 (-0.346) | ODG mean +0.003, worst -0.034 (soprano) |
+| 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.221 (-0.452) | ODG mean +0.006, worst -0.024 (soprano) |
 
 How the PEAQ scores are produced, with the tools, corpus and acceptance gate: [quality-eval.md](quality-eval.md).
 
-The fast encoder is often ahead in SNR because it drops LTPF and TNS, which SNR does not reward; the PEAQ rows are
-the perceptual comparison. Stress run with ASan and UBSan: 126000 frames of 7 extreme signals at every rate, 20 bytes
-to 400 bytes, equal and resampled rates, decoded by both decoders, no failure.
+Stress run with ASan and UBSan: 67200 frames of 8 extreme signals at every rate, 20 to 400 bytes, equal and resampled
+rates, decoded by the fast decoder with lost frames. One report besides shifts of negative values: on artificial
+full-scale input the 64-bit state of the 50 Hz high-pass filter of the LTPF analysis (`filter_hp50`, upstream code)
+overflows. It can only disturb the pitch of those frames; the stream stays valid.
 
 ## CPU
+
+ESP32-H2 at 96 MHz, `test_apps/h2_bench`, mean cycles per frame (all channels), and instructions per frame from
+`test/qemu` (mean, worst):
+
+| case | H2 cycles | instructions, mean | worst |
+| --- | --- | --- | --- |
+| 48 kHz stereo music, 10 ms, 120 B | 356k | 300k | 361k |
+| 48 kHz stereo speech, 10 ms, 120 B | 362k | 304k | 368k |
+| 48 kHz stereo music, 7.5 ms, 90 B | 289k | 242k | 294k |
+| 32 kHz mono music, 10 ms, 80 B | | 178k | 217k |
+| 24 kHz mono speech, 10 ms, 60 B | | 156k | 181k |
+| 16 kHz mono speech, 10 ms, 40 B | 146k | 128k | 148k |
+| 8 kHz mono speech, 10 ms, 30 B | | 102k | 116k |
+
+The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 kHz case.
+
+The figures below, on the ESP32-C6, were measured on an encoder without TNS and LTPF.
 
 ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, default IRAM placement, no radio. Cycle counter around each
 `lc3_encode()` of all channels of a frame, interrupts off; 5 rounds over excerpts of the corpus (1 s music, 0.5 s

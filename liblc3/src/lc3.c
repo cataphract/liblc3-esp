@@ -191,25 +191,28 @@ LC3_EXPORT int lc3_delay_samples(int dt_us, int sr_hz)
 
 /* Scratch of the fast encoder, alive only within one lc3_encode() call and shared by all encoders: calls to
  * lc3_encode() must not run concurrently. fast_q_scratch holds the quantized spectrum (Q4) for the bitstream. With
- * the compact state it also holds the time samples of the frame until the MDCT has consumed them (the quantized
+ * the compact state it also holds the time samples of the frame, after the last ones of the previous frame, until the MDCT has consumed them (the quantized
  * spectrum is written later; 16-bit input is read where the caller has it instead), and fast_x_scratch the spectrum
  * (Q4) from the MDCT to the quantizer; otherwise the encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
 #if LC3_STATE_COMPACT
 static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
 #define fast_x_scratch fast_scratch.x
 #define fast_q_scratch fast_scratch.q
-_Static_assert(sizeof(fast_scratch.q) >= 480 * sizeof(int16_t), "time samples must fit in q");
+_Static_assert(sizeof(fast_scratch.q) >= (60 + 480) * sizeof(int16_t), "time samples must fit in q");
+#define fast_ltpf_work ((int16_t *)fast_scratch.x)
+_Static_assert(sizeof(fast_scratch.x) >= LC3_LTPF_ANALYSE_FX_WORK * sizeof(int16_t), "LTPF analysis must fit in x");
 #else
 static int32_t fast_q_scratch[480];
+static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
 #endif
 
 /**
- * Time samples of the frame
+ * Time samples of the frame, with room for lc3_nt() previous ones
  */
 static int16_t *encoder_xt(struct lc3_encoder *encoder)
 {
 #if LC3_STATE_COMPACT
-    return (int16_t *)fast_q_scratch;
+    return (int16_t *)fast_q_scratch + lc3_nt(encoder->sr_pcm);
 #else
     return (int16_t *)encoder->x + encoder->xt_off;
 #endif
@@ -338,10 +341,9 @@ static void load_float(
  *
  *  7.5 and 10 ms frames at 8 to 48 kHz, PCM rate equal to or above the coded
  *  rate (the MDCT runs at the PCM rate and keeps the coefficients of the coded
- *  band, as the reference does). No LTPF (the frames do not signal it; they
- *  stay valid LC3 for any decoder). The spectrum is int32 in Q4 (value x 16)
- *  from the integer MDCT to the bitstream; the band energies, the bandwidth
- *  detection, the SNS and the TNS analysis run on integers on every frame.
+ *  band, as the reference does). The frames do not signal a pitch when the
+ *  LTPF of the decoder has a null gain. The spectrum is int32 in Q4 (value
+ *  x 16) from the integer MDCT to the bitstream.
  * -------------------------------------------------------------------------- */
 
 typedef int32_t __attribute__((may_alias)) i32a_t;
@@ -550,7 +552,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     enum lc3_srate sr = encoder->sr;
 
 #if LC3_STATE_COMPACT
-    int16_t *xd = (int16_t *)(encoder->x + LC3_ENCODER_FAST_HIST / 2);
+    int16_t *xd = (int16_t *)(encoder->x + lc3_nt(encoder->sr_pcm) / 2);
     i32a_t *X = (i32a_t *)fast_x_scratch;
 #else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
@@ -571,7 +573,11 @@ static int analyze_fast(struct lc3_encoder *encoder,
     lc3_sns_analyze_fx(dt, sr, nbytes, Eb, att, &side->sns, fast_gq_scratch);
     apply_band_gains(dt, sr, fast_gq_scratch, X);
 
-    lc3_tns_analyze_fx(dt, side->bw, near_nyquist_fx(dt, sr, Eb), nbytes, &side->tns, (int32_t *)X);
+    bool nn_flag = near_nyquist_fx(dt, sr, Eb);
+    if (nn_flag)
+        lc3_ltpf_disable(&side->ltpf);
+
+    lc3_tns_analyze_fx(dt, side->bw, nn_flag, nbytes, &side->tns, (int32_t *)X);
 
     lc3_spec_analyze_fx(dt, sr,
         nbytes, side->pitch_present, &side->tns,
@@ -579,6 +585,43 @@ static int analyze_fast(struct lc3_encoder *encoder,
 
     side->fast = true;
     return 0;
+}
+
+/**
+ * LTPF analysis of the fast encoder, left out when it has no effect
+ * hist            The lc3_nt() samples before the frame
+ * x, stride       Time samples of the frame, and count between two consecutives
+ * return          True when pitch present
+ */
+static bool analyze_ltpf_fast(struct lc3_encoder *encoder, const int16_t *hist,
+    const int16_t *x, int stride, int nbytes, lc3_ltpf_data_t *data)
+{
+    enum lc3_dt dt = encoder->dt;
+    enum lc3_srate sr_pcm = encoder->sr_pcm;
+    struct lc3_ltpf_analysis_fx *ltpf = &encoder->ltpf_fx;
+
+    *data = (lc3_ltpf_data_t){ 0 };
+    if (lc3_ltpf_null_gain(dt, encoder->sr, nbytes)) {
+        if (!ltpf->idle)
+            *ltpf = (struct lc3_ltpf_analysis_fx){ .idle = true };
+        return false;
+    }
+    ltpf->idle = false;
+
+#if LC3_STATE_COMPACT
+    int16_t *xt = encoder_xt(encoder);
+    int ns = lc3_ns(dt, sr_pcm), nt = lc3_nt(sr_pcm);
+
+    memcpy(xt - nt, hist, nt * sizeof(*xt));
+    if (x != xt)
+        for (int i = 0; i < ns; i++, x += stride)
+            xt[i] = *x;
+    x = xt;
+#else
+    (void)hist, (void)stride;
+#endif
+
+    return lc3_ltpf_analyse_fx(dt, sr_pcm, ltpf, x, data, fast_ltpf_work);
 }
 
 /**
@@ -611,14 +654,13 @@ static int analyze(struct lc3_encoder *encoder,
 #if LC3_STATE_COMPACT
     int16_t *hist = (int16_t *)encoder->x;   /* the samples before the frame, kept in the encoder */
 #else
-    int16_t *hist = xt - LC3_ENCODER_FAST_HIST;
+    int16_t *hist = xt - nt;
 #endif
     bool att;
 
     if (lc3_fast_encode) {
-        att = lc3_attdet_run_fx(dt, sr_pcm, nbytes, &encoder->attdet, hist, x, stride);
-        side->pitch_present = false;
-        lc3_ltpf_disable(&side->ltpf);
+        att = lc3_attdet_run_fx(dt, sr_pcm, nbytes, &encoder->attdet, hist + nt - 6, x, stride);
+        side->pitch_present = analyze_ltpf_fast(encoder, hist, x, stride, nbytes, &side->ltpf);
     } else {
 #if LC3_REFERENCE_PATHS
         att = lc3_attdet_run(dt, sr_pcm, nbytes, &encoder->attdet, xt);
@@ -628,8 +670,8 @@ static int analyze(struct lc3_encoder *encoder,
     }
 
 #if LC3_STATE_COMPACT
-    for (int i = 0; i < LC3_ENCODER_FAST_HIST; i++)
-        hist[i] = x[(ns - LC3_ENCODER_FAST_HIST + i) * stride];
+    for (int i = 0; i < nt; i++)
+        hist[i] = x[(ns - nt + i) * stride];
 #else
     /* nt and ns - nt are even, the int16 delay line is 4-byte aligned: move words */
     i32a_t *dst = (i32a_t *)(xt - nt), *src = (i32a_t *)(xt + (ns-nt));
