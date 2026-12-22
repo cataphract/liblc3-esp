@@ -18,6 +18,7 @@ Modified upstream files, all under liblc3/:
   src/tns.c, src/tns.h    integer TNS synthesis
   src/ltpf.c, src/ltpf.h  integer LTPF synthesis with Q31 filter tables
   src/plc.c, src/plc.h    integer PLC synthesis
+  src/tables.c, src/tables.h  const arrays of pointers to the MDCT and band limit tables
 
 Added files, Copyright 2026 cataphract, Apache-2.0:
   liblc3/src/mdct_fx.c, liblc3/src/mdct_fx.h   integer MDCT and inverse MDCT
