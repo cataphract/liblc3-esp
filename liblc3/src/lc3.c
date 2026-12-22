@@ -338,10 +338,10 @@ static void load_float(
  *
  *  7.5 and 10 ms frames at 8 to 48 kHz, PCM rate equal to or above the coded
  *  rate (the MDCT runs at the PCM rate and keeps the coefficients of the coded
- *  band, as the reference does). No LTPF and no TNS (the frames carry neither;
- *  they stay valid LC3 for any decoder). The spectrum is int32 in Q4 (value
- *  x 16) from the integer MDCT to the bitstream; the band energies, the
- *  bandwidth detection and the SNS analysis run on integers on every frame.
+ *  band, as the reference does). No LTPF (the frames do not signal it; they
+ *  stay valid LC3 for any decoder). The spectrum is int32 in Q4 (value x 16)
+ *  from the integer MDCT to the bitstream; the band energies, the bandwidth
+ *  detection, the SNS and the TNS analysis run on integers on every frame.
  * -------------------------------------------------------------------------- */
 
 typedef int32_t __attribute__((may_alias)) i32a_t;
@@ -523,12 +523,18 @@ static void rescale_fx(enum lc3_dt dt, enum lc3_srate sr_pcm, enum lc3_srate sr,
     }
 }
 
-/* TNS data with every filter off: what lc3_tns_analyze() returns when no filter is used */
-static void tns_off(enum lc3_dt dt, enum lc3_bandwidth bw, int nbytes, lc3_tns_data_t *tns)
+/* The near-Nyquist flag of lc3_energy_compute(), on the integer band energies */
+static bool near_nyquist_fx(enum lc3_dt dt, enum lc3_srate sr, const uint64_t *Eb)
 {
-    tns->lpc_weighting = nbytes * 8 < 120 * (int)(1 + dt);
-    tns->nfilters = 1 + (dt >= LC3_DT_5M && bw >= LC3_BANDWIDTH_SWB);
-    tns->rc_order[0] = tns->rc_order[1] = 0;
+    int nb = lc3_num_bands[dt][sr], nl = nb - (dt == LC3_DT_7M5 ? 4 : 2);
+    uint64_t lo = 0, hi = 0;
+
+    for (int i = 0; i < nl; i++)
+        lo += Eb[i];
+    for (int i = nl; i < nb; i++)
+        hi += Eb[i];
+
+    return hi / 30 > lo;
 }
 
 /**
@@ -565,7 +571,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     lc3_sns_analyze_fx(dt, sr, nbytes, Eb, att, &side->sns, fast_gq_scratch);
     apply_band_gains(dt, sr, fast_gq_scratch, X);
 
-    tns_off(dt, side->bw, nbytes, &side->tns);
+    lc3_tns_analyze_fx(dt, side->bw, near_nyquist_fx(dt, sr, Eb), nbytes, &side->tns, (int32_t *)X);
 
     lc3_spec_analyze_fx(dt, sr,
         nbytes, side->pitch_present, &side->tns,

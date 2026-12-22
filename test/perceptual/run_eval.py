@@ -83,7 +83,7 @@ def main():
             prep_corpus.expand(excerpts, cfg["corpus"])
     run(cfg)
     conds = [c["name"] for c in cfg["conditions"] if c["name"] != cfg["baseline"]]
-    summarize.summarize(cfg["work"], cfg["baseline"], conds, gate=True)
+    sys.exit(0 if summarize.summarize(cfg["work"], cfg["baseline"], conds, gate=True) else 1)
 
 
 def run(cfg):

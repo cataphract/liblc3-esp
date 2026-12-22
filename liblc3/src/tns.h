@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: declaration of the integer TNS synthesis for the fast decoder. */
+/* Modified by cataphract, 2026: declarations of the integer TNS synthesis for the fast decoder and analysis for the fast encoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -93,6 +93,10 @@ void lc3_tns_synthesize(enum lc3_dt dt, enum lc3_bandwidth bw,
 /* The same on int32 coefficients (fast decoder): inputs below 2^22 */
 void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
     const lc3_tns_data_t *data, int32_t *x);
+
+/* lc3_tns_analyze() on int32 coefficients (fast encoder), for 7.5 and 10 ms frames */
+void lc3_tns_analyze_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
+    bool nn_flag, int nbytes, lc3_tns_data_t *data, int32_t *x);
 
 
 #endif /* __LC3_TNS_H */

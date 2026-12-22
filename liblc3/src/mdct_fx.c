@@ -6,8 +6,10 @@
  *  FFT twiddles built once from the float tables of tables.c. Every product is one mulh (the high 32 bits of a
  *  signed 32 x 32 product, one instruction on RV32IM). The data carry FX_G = 5 more fractional bits from the
  *  pre-rotation to the post-rotation, so the truncation of each mulh stays far below the LSB of the result.
- *  Range: the window output is below 2^16, the pre-rotation output below 2^(17 + FX_G) = 2^22, and an FFT of 240
- *  points grows it by at most 240, so every FFT value stays below 2^30.
+ *  Range: the window output is below 2^16, 2^22 with its FX_G + 1 fractional bits, the pre-rotation output below 2^22,
+ *  and an FFT of 240 points grows it by at most 240, so every FFT value stays below 2^30.
+ *  A quiet frame (window output below 2^8) is transformed with QUIET_SH more fractional bits, and its spectrum
+ *  rounded: the truncations would otherwise add a noise that the encoder codes, and that is heard, in pauses.
  ******************************************************************************/
 
 #include <stdlib.h>
@@ -314,7 +316,11 @@ static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y
 
 /* the output carries FX_G + 1 more fractional bits than the Q14 window product (below 2^16, so below 2^22) */
 #define WIN_SH (14 - FX_G - 1)
-static void mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int16_t *d, int32_t *y)
+#define QUIET_SH 8
+#define QUIET_MAX (1 << (22 - QUIET_SH))
+
+/* return: true when every output is in [-QUIET_MAX, QUIET_MAX) */
+static bool mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int16_t *d, int32_t *y)
 {
     const int16_t *win = t->win;
     int ns = t->ns, nd = t->nd;
@@ -326,29 +332,42 @@ static void mdct_window(const struct fx_tab *t, const int16_t *x, int stride, in
     int32_t *y0 = y + ns/2, *y1 = y0;
     int16_t *d0 = d, *d1 = d + nd;
 
+    uint32_t m = 0;   /* the OR of v + QUIET_MAX, below 2 QUIET_MAX for a quiet frame */
+    int32_t v;
+
     while (x1 > x) {
         x1 -= stride;
-        *(--y0) = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
+        *(y1++) = v = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
         x0 += stride;
 
         x1 -= stride;
-        *(--y0) = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
+        *(y1++) = v = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
         x0 += stride;
     }
 
     for (x1 += ns * stride; x0 < x1; ) {
-        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
         x1 -= stride;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        *(y1++) = v = ((*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3)) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
         x0 += stride;
 
-        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
         x1 -= stride;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        *(y1++) = v = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        m |= (uint32_t)(v + QUIET_MAX);
         x0 += stride;
     }
+
+    return m < 2 * QUIET_MAX;
 }
 
 /* x carries FX_G + 1 more fractional bits (from mdct_window): times a Q31 factor, high word */
@@ -416,10 +435,19 @@ int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
 
-    mdct_window(t, x, stride, d, (int32_t *)buffer);
+    int32_t *b = (int32_t *)buffer;
+    bool quiet = mdct_window(t, x, stride, d, b);
+    if (quiet)
+        for (int i = 0; i < ns; i++)
+            b[i] = (int32_t)((uint32_t)b[i] << QUIET_SH);
+
     mdct_pre_fft(t, (int32_t *)buffer, buffer);
     cx_t *r = fft(t, buffer, ns/2, buffer, z);
     mdct_post_fft_q4(t, r, (i32a_t *)y);
+
+    if (quiet)
+        for (i32a_t *yi = (i32a_t *)y, *ye = yi + ns; yi < ye; yi++)
+            *yi = (*yi + (1 << (QUIET_SH - 1))) >> QUIET_SH;
     return 0;
 }
 

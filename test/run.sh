@@ -6,6 +6,8 @@
 #      both with the same decoder (SNR, segmental SNR, spectral distance; 16-bit PCM, 4 signals, 8 configs)
 #   3. the integer SNS analysis must give the bitstream data of the float one on >= 97% of the frames, with band
 #      gains within 2e-4 on those frames (7.5 and 10 ms)
+#      test/tns_accuracy.c: the integer TNS analysis must give the data of the float one on >= 97% of the frames that
+#      use a filter, and the filtered spectrum within 60 dB on those frames
 #   4. a negative control: a deliberately starved encoder must FAIL the gate (proves the gate can fail)
 #   5. lc3_fast_encode 0 must be bit-exact with pristine upstream: the bitstreams of generated signals (7.5 and
 #      10 ms), encoded by this tree and by the upstream commit UPSTREAM_BASE, must hash the same
@@ -31,6 +33,7 @@ gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/mdct_accuracy.c" $SRCS -lm -o "$W/md
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/quality.c" $SRCS -lm -o "$W/quality"
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/encode_dump.c" $SRCS -lm -o "$W/dump_ours"
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/sns_accuracy.c" $SRCS -lm -o "$W/sns_accuracy"
+gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/tns_accuracy.c" $SRCS -lm -o "$W/tns_accuracy"
 gcc $FLAGS -I"$L/include" -I"$L/src" -I"$ROOT/include" "$HERE/decode_accuracy.c" $SRCS -lm -o "$W/decode_accuracy"
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/decode_dump.c" $SRCS -lm -o "$W/ddump_ours"
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/gen_tables_fx.c" "$L/src/tables.c" -lm -o "$W/gen_tables_fx"
@@ -39,6 +42,7 @@ cmp "$W/tables_fx.c" "$L/src/tables_fx.c" || { echo "TABLES: tables_fx.c is not 
 echo "TABLES: tables_fx.c matches tables.c"
 "$W/mdct_accuracy"
 "$W/sns_accuracy"
+"$W/tns_accuracy"
 "$W/quality"
 if "$W/quality" --negative-control > "$W/neg.txt"; then
     echo "NEGATIVE CONTROL: the gate passed a deliberately degraded encoder - the gate is broken"; exit 1

@@ -90,83 +90,83 @@
   "hash": "3b3b1b15511f506e"
  },
  "enc16m_75_speech": {
-  "mean instructions": 51403,
-  "worst instructions": 55485,
+  "mean instructions": 60678,
+  "worst instructions": 73401,
   "state": 240,
   "tables": 1484,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 1732,
   "heap stable": 1732,
-  "hash": "e48fe3226d5536db"
+  "hash": "195b7224f01252c2"
  },
  "enc16m_speech": {
-  "mean instructions": 59914,
-  "worst instructions": 64928,
+  "mean instructions": 70921,
+  "worst instructions": 87568,
   "state": 256,
   "tables": 1772,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 2036,
   "heap stable": 2036,
-  "hash": "5f06a8ec0fcc1f95"
+  "hash": "342025c8754f077b"
  },
  "enc24m_speech": {
-  "mean instructions": 78023,
-  "worst instructions": 85677,
+  "mean instructions": 91874,
+  "worst instructions": 111637,
   "state": 356,
   "tables": 2808,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 3172,
   "heap stable": 3172,
-  "hash": "01e5b2e3214ae7ce"
+  "hash": "cb924bcc74107546"
  },
  "enc32m_music": {
-  "mean instructions": 94301,
-  "worst instructions": 102470,
+  "mean instructions": 111237,
+  "worst instructions": 143862,
   "state": 456,
   "tables": 3580,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 4044,
   "heap stable": 4044,
-  "hash": "a6d206a794e21de6"
+  "hash": "04fee6063762144f"
  },
  "enc48s_75_music": {
-  "mean instructions": 202204,
-  "worst instructions": 217157,
+  "mean instructions": 238763,
+  "worst instructions": 290171,
   "state": 608,
   "tables": 4260,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 5492,
   "heap stable": 5492,
-  "hash": "f8106f486c038abb"
+  "hash": "c438ee57ea704311"
  },
  "enc48s_music": {
-  "mean instructions": 250627,
-  "worst instructions": 269319,
+  "mean instructions": 295353,
+  "worst instructions": 356111,
   "state": 656,
   "tables": 5140,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 6468,
   "heap stable": 6468,
-  "hash": "f78ccca0013ec959"
+  "hash": "2188d8ca8e523237"
  },
  "enc48s_speech": {
-  "mean instructions": 249265,
-  "worst instructions": 270304,
+  "mean instructions": 300621,
+  "worst instructions": 362337,
   "state": 656,
   "tables": 5140,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 6468,
   "heap stable": 6468,
-  "hash": "18227d429adbe049"
+  "hash": "972a6b283b70f5f6"
  },
  "enc8m_speech": {
-  "mean instructions": 44097,
-  "worst instructions": 48245,
+  "mean instructions": 51304,
+  "worst instructions": 61015,
   "state": 156,
   "tables": 1000,
-  "stack": 2940,
+  "stack": 2960,
   "heap peak": 1164,
   "heap stable": 1164,
-  "hash": "784b2cdb11611722"
+  "hash": "938919b1e2c1741d"
  }
 }
