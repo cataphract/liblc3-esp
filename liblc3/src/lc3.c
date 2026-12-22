@@ -189,6 +189,33 @@ LC3_EXPORT int lc3_delay_samples(int dt_us, int sr_hz)
  *  Encoder
  * -------------------------------------------------------------------------- */
 
+/* Scratch of the fast encoder, alive only within one lc3_encode() call and shared by all encoders: calls to
+ * lc3_encode() must not run concurrently. fast_q_scratch holds the quantized spectrum (Q4) for the bitstream. With
+ * the compact state it also holds the time samples of the frame until the MDCT has consumed them (the quantized
+ * spectrum is written later), and fast_x_scratch the spectrum (Q4) from the MDCT to the quantizer; otherwise the
+ * encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
+#if LC3_STATE_COMPACT
+static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
+#define fast_x_scratch fast_scratch.x
+#define fast_q_scratch fast_scratch.q
+_Static_assert(sizeof(fast_scratch.q) >= (LC3_ENCODER_FAST_HIST + 480) * sizeof(int16_t), "time samples must fit in q");
+#else
+static int32_t fast_q_scratch[480];
+#endif
+
+/**
+ * Time samples of the frame (the LC3_ENCODER_FAST_HIST samples of the previous frame before them in the compact
+ * state)
+ */
+static int16_t *encoder_xt(struct lc3_encoder *encoder)
+{
+#if LC3_STATE_COMPACT
+    return (int16_t *)fast_q_scratch + LC3_ENCODER_FAST_HIST;
+#else
+    return (int16_t *)encoder->x + encoder->xt_off;
+#endif
+}
+
 /**
  * Input PCM Samples from signed 16 bits
  * encoder         Encoder state
@@ -202,7 +229,7 @@ static void load_s16(
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr_pcm;
 
-    int16_t *xt = (int16_t *)encoder->x + encoder->xt_off;
+    int16_t *xt = encoder_xt(encoder);
     float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr);
 
@@ -229,9 +256,15 @@ static void load_s24(
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr_pcm;
 
-    int16_t *xt = (int16_t *)encoder->x + encoder->xt_off;
+    int16_t *xt = encoder_xt(encoder);
     float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr);
+
+    if (lc3_fast_encode) {
+        for (int i = 0; i < ns; i++, pcm += stride)
+            xt[i] = *pcm >> 8;
+        return;
+    }
 
     for (int i = 0; i < ns; i++, pcm += stride) {
         xt[i] = *pcm >> 8;
@@ -252,9 +285,15 @@ static void load_s24_3le(
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr_pcm;
 
-    int16_t *xt = (int16_t *)encoder->x + encoder->xt_off;
+    int16_t *xt = encoder_xt(encoder);
     float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr);
+
+    if (lc3_fast_encode) {
+        for (int i = 0; i < ns; i++, pcm += 3*stride)
+            xt[i] = (int32_t)(((uint32_t)pcm[1] << 16) | ((uint32_t)pcm[2] << 24)) >> 16;
+        return;
+    }
 
     for (int i = 0; i < ns; i++, pcm += 3*stride) {
         int32_t in = ((uint32_t)pcm[0] <<  8) |
@@ -279,9 +318,15 @@ static void load_float(
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr_pcm;
 
-    int16_t *xt = (int16_t *)encoder->x + encoder->xt_off;
+    int16_t *xt = encoder_xt(encoder);
     float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr);
+
+    if (lc3_fast_encode) {
+        for (int i = 0; i < ns; i++, pcm += stride)
+            xt[i] = LC3_SAT16((int32_t)lc3_ldexpf(*pcm, 15));
+        return;
+    }
 
     for (int i = 0; i < ns; i++, pcm += stride) {
         xs[i] = lc3_ldexpf(*pcm, 15);
@@ -302,9 +347,7 @@ static void load_float(
 
 typedef int32_t __attribute__((may_alias)) i32a_t;
 
-/* Quantized spectrum (Q4) and SNS gains (Q20), alive only within one lc3_encode() call and shared by all encoders:
- * calls to lc3_encode() must not run concurrently. */
-static int32_t fast_q_scratch[480];
+/* SNS gains (Q20), shared by all encoders as the scratch above */
 static int32_t fast_gq_scratch[LC3_MAX_BANDS];
 static uint32_t fast_t_all;   /* bound of the spectrum magnitudes from energy_fx(), read by apply_band_gains() */
 
@@ -500,9 +543,14 @@ static int analyze_fast(struct lc3_encoder *encoder,
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr;
 
-    int16_t *xt = (int16_t *)encoder->x + encoder->xt_off;
+    int16_t *xt = encoder_xt(encoder);
+#if LC3_STATE_COMPACT
+    int16_t *xd = (int16_t *)(encoder->x + LC3_ENCODER_FAST_HIST / 2);
+    i32a_t *X = (i32a_t *)fast_x_scratch;
+#else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
     i32a_t *X = (i32a_t *)(encoder->x + encoder->xs_off);
+#endif
 
     if (lc3_mdct_forward_fx_q4(dt, encoder->sr_pcm, xt, xd, (int32_t *)X) != 0)
         return -1;
@@ -542,7 +590,7 @@ static int analyze(struct lc3_encoder *encoder,
     enum lc3_srate sr = encoder->sr;
     enum lc3_srate sr_pcm = encoder->sr_pcm;
 
-    int16_t *xt = (int16_t *)encoder->x + encoder->xt_off;
+    int16_t *xt = encoder_xt(encoder);
     float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr_pcm);
     int nt = lc3_nt(sr_pcm);
@@ -553,6 +601,13 @@ static int analyze(struct lc3_encoder *encoder,
     /* --- Temporal --- */
 
     side->fast = false;
+#if LC3_STATE_COMPACT
+    /* the samples before the frame, kept in the encoder, and after it for the next frame (nt and ns are even, the
+     * buffers are 4-byte aligned) */
+    i32a_t *hist = (i32a_t *)encoder->x;
+    for (int i = 0; i < LC3_ENCODER_FAST_HIST / 2; i++)
+        ((i32a_t *)(xt - LC3_ENCODER_FAST_HIST))[i] = hist[i];
+#endif
     bool att = lc3_attdet_run(dt, sr_pcm, nbytes, &encoder->attdet, xt);
 
     if (lc3_fast_encode) {
@@ -565,10 +620,16 @@ static int analyze(struct lc3_encoder *encoder,
 #endif
     }
 
+#if LC3_STATE_COMPACT
+    i32a_t *dst = hist, *src = (i32a_t *)(xt + (ns-LC3_ENCODER_FAST_HIST));
+    for (int i = 0; i < LC3_ENCODER_FAST_HIST / 2; i++)
+        dst[i] = src[i];
+#else
     /* nt and ns - nt are even, the int16 delay line is 4-byte aligned: move words */
     i32a_t *dst = (i32a_t *)(xt - nt), *src = (i32a_t *)(xt + (ns-nt));
     for (int i = 0; i < nt / 2; i++)
         dst[i] = src[i];
+#endif
 
     /* --- Spectral --- */
 

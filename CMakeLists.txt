@@ -45,5 +45,9 @@ foreach(opt REFERENCE_PATHS ENCODER DECODER)
     endif()
 endforeach()
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=${lc3_REFERENCE_PATHS}
+target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0
     -DLC3_ENCODER=${lc3_ENCODER} -DLC3_DECODER=${lc3_DECODER})
+
+# LC3_REFERENCE_PATHS also sets the size of the encoder state (LC3_ENCODER_MEM_T, lc3_private.h): it is exported, so
+# that the components that require this one see the layout the library has.
+target_compile_definitions(${COMPONENT_LIB} PUBLIC LC3_REFERENCE_PATHS=${lc3_REFERENCE_PATHS})

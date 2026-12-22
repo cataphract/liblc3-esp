@@ -145,8 +145,18 @@ static void fast_unserved(void)
     }
 }
 
+/* the LC3_ENCODER_MEM_T / LC3_DECODER_MEM_T types of lc3.h must hold what the library asks for */
+static void mem_types(void)
+{
+    if (sizeof(lc3_encoder_mem_16k_t) < lc3_encoder_size(10000, 16000) || sizeof(lc3_encoder_mem_48k_t) < lc3_encoder_size(10000, 48000) ||
+        sizeof(lc3_decoder_mem_16k_t) < lc3_decoder_size(10000, 16000) || sizeof(lc3_decoder_mem_48k_t) < lc3_decoder_size(10000, 48000)) {
+        printf("FAIL: the LC3_*_MEM_T types are smaller than lc3_encoder_size() / lc3_decoder_size()\n"); exit(1);
+    }
+}
+
 int main(void)
 {
+    mem_types();
     encode_decode();
     random_payloads();
     printf("hash %016llx\n", (unsigned long long)h);

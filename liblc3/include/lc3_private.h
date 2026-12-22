@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER. */
+/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER; compact encoder state. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -26,6 +26,18 @@
 /* 0 (default): only the fast integer encoder (lc3_fast_encode 1) and decoder (lc3_fast_decode 1) are compiled in;
  * lc3_setup_encoder() and lc3_setup_decoder() return NULL for any configuration they do not serve. 1: the reference
  * float encoder and decoder are compiled in as well (tests). See include/lc3_fast.h. */
+/* The state of the encoder leaves out what only the reference float encoder uses (LTPF analysis, time and spectrum
+ * buffers) when the build says it has no reference paths: LC3_REFERENCE_PATHS defined as 0. A header seen without
+ * the definition (a build that does not pass it to every file that includes lc3.h) keeps the full state, so the
+ * size it gives, as the LC3_ENCODER_MEM_T macros do, is never smaller than the library's. The library and the code
+ * that sizes memory with these macros must be compiled with the same LC3_REFERENCE_PATHS (the ESP-IDF component
+ * exports it to the components that require it). */
+#ifdef LC3_REFERENCE_PATHS
+#define LC3_STATE_COMPACT (!(LC3_REFERENCE_PATHS))
+#else
+#define LC3_STATE_COMPACT 0
+#endif
+
 #ifndef LC3_REFERENCE_PATHS
 #define LC3_REFERENCE_PATHS 0
 #endif
@@ -135,7 +147,9 @@ struct lc3_encoder {
     enum lc3_srate sr, sr_pcm;
 
     lc3_attdet_analysis_t attdet;
+#if !LC3_STATE_COMPACT
     lc3_ltpf_analysis_t ltpf;
+#endif
     lc3_spec_analysis_t spec;
 
     int xt_off, xs_off, xd_off;
@@ -143,9 +157,19 @@ struct lc3_encoder {
     float x[1];
 };
 
+/* Compact state (fast encoder only): the last LC3_ENCODER_FAST_HIST samples of the previous frame (int16) and the
+ * delay line of the MDCT (LC3_ND int16); the frame samples, the spectrum and the quantized spectrum live in scratch
+ * buffers shared by all encoders */
+#define LC3_ENCODER_FAST_HIST  6
+
+#if LC3_STATE_COMPACT
+#define LC3_ENCODER_BUFFER_COUNT(dt_us, sr_hz) \
+    ( LC3_ENCODER_FAST_HIST / 2 + ( LC3_ND(dt_us, sr_hz) + 1 ) / 2 )
+#else
 #define LC3_ENCODER_BUFFER_COUNT(dt_us, sr_hz) \
     ( ( LC3_NS(dt_us, sr_hz) + LC3_NT(sr_hz) ) / 2 + \
         LC3_NS(dt_us, sr_hz) + LC3_ND(dt_us, sr_hz) )
+#endif
 
 #define LC3_ENCODER_MEM_T(dt_us, sr_hz) \
     struct { \
