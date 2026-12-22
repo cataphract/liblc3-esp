@@ -306,6 +306,7 @@ typedef int32_t __attribute__((may_alias)) i32a_t;
  * calls to lc3_encode() must not run concurrently. */
 static int32_t fast_q_scratch[480];
 static int32_t fast_gq_scratch[LC3_MAX_BANDS];
+static uint32_t fast_t_all;   /* bound of the spectrum magnitudes from energy_fx(), read by apply_band_gains() */
 
 /**
  * Return true when the fast encoder serves the configuration of the encoder
@@ -317,57 +318,81 @@ static bool fast_served(const struct lc3_encoder *encoder)
 }
 
 /* Band energies of the Q4 spectrum, kept as integers: Eb[i] = sum(x^2) / n / 256 in Q8 (so float e = Eb / 256).
- * Returns the near-nyquist flag. */
-static bool energy_fx(enum lc3_dt dt, enum lc3_srate sr, const i32a_t *x, uint64_t *Eb)
+ * Returns the OR over the spectrum of x ^ (x >> 31): |x| <= that value + 1 for every coefficient. */
+static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_srate sr, const i32a_t *x, uint64_t *Eb)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
-
-    uint64_t e_sum[2] = { 0, 0 };
-    int iband_h = nb - (const int []){
-        [LC3_DT_2M5] = 2, [LC3_DT_5M ] = 3,
-        [LC3_DT_7M5] = 4, [LC3_DT_10M] = 2 }[dt];
+    uint32_t t_all = 0;
 
     for (int iband = 0, i = lim[iband]; iband < nb; iband++) {
         int ie = lim[iband+1];
+        int i0 = i;
         int n = ie - i;
         /* squares in 32 bits: the band is shifted right by sh until its largest value fits in 13 bits (n <= 64 squares
-         * of 13 bits sum below 2^32); the mean is scaled back by 2^(2 sh) */
-        uint32_t m = 0;
-        for (int k = i; k < ie; k++) {
-            uint32_t a = (uint32_t)(x[k] < 0 ? -x[k] : x[k]);
-            m = a > m ? a : m;
-        }
-        int sh = m >> 13 ? 19 - __builtin_clz(m) : 0;
-
-        uint32_t s = 0;
+         * of 13 bits sum below 2^32); the mean is scaled back by 2^(2 sh). The first pass (no shift) also gathers
+         * t, the OR of the ones' complement magnitudes, which bounds the largest magnitude from above to a power of
+         * two and is sufficient when all values are below 8191 */
+        uint32_t t = 0, s = 0;
         for ( ; i < ie; i++) {
-            uint32_t a = (uint32_t)(x[i] < 0 ? -x[i] : x[i]) >> sh;
-            s += a * a;
+            int32_t v = x[i];
+            t |= (uint32_t)(v ^ (v >> 31));
+            s += (uint32_t)v * (uint32_t)v;
+        }
+        t_all |= t;
+
+        int sh = 0;
+        if (t >= 8191) {
+            /* the shift is the smallest one that brings every magnitude below 8192; t gives a lower bound, the
+             * loop moves up when the magnitudes shifted by it reach 8192 (a negative power of two) */
+            sh = t >> 13 ? 19 - __builtin_clz(t) : 0;
+            for (;;) {
+                uint32_t m = 0;
+                s = 0;
+                for (i = i0; i < ie; i++) {
+                    int32_t v = x[i];
+                    uint32_t a = (v < 0 ? -(uint32_t)v : (uint32_t)v) >> sh;
+                    m |= a;
+                    s += a * a;
+                }
+                if (!(m >> 13))
+                    break;
+                sh++;
+            }
         }
 
-        uint64_t q = (uint64_t)(s / (uint32_t)n) << (2 * sh);
-
-        *Eb++ = q;
-        e_sum[iband >= iband_h] += q;
+        *Eb++ = (uint64_t)(s / (uint32_t)n) << (2 * sh);
     }
 
-    return e_sum[1] > 30 * e_sum[0];
+    return t_all;
 }
 
-/* Multiplies the Q4 spectrum by the Q20 gain of each band in 64 bits; the coefficients above the last band
- * (nsp > lim[nb] at 48 kHz) are set to 0. */
+/* Multiplies the Q4 spectrum by the Q20 gain of each band; the coefficients above the last band (nsp > lim[nb]
+ * at 48 kHz) are set to 0. The product is rounded to nearest, ties up: (x g + 2^19) >> 20. With x << 6 and g << 6
+ * (both in 32 bits) the 64-bit product is x g 2^12, whose high word is floor(x g / 2^20) and whose top bit is bit 19
+ * of x g, the rounding bit. That needs |x| <= 2^25 (t_all < 2^25, from energy_fx(); the integer MDCT of 16-bit
+ * samples stays below it) and g < 2^25; otherwise the product is formed in 64 bits. */
 static void apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, i32a_t *X)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
     int i = 0;
+    uint32_t t_all = fast_t_all;
 
     for (int ib = 0; ib < nb; ib++) {
-        int64_t g = gq[ib];
+        int32_t g = gq[ib];
+        int ie = lim[ib+1];
 
-        for ( ; i < lim[ib+1]; i++)
-            X[i] = (int32_t)((X[i] * g + (1 << 19)) >> 20);
+        if (t_all < (1u << 25) && (uint32_t)g < (1u << 25)) {
+            int32_t g6 = g << 6;
+            for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++) {
+                int32_t u = (int32_t)((uint32_t)*x << 6);
+                *x = (int32_t)(((int64_t)u * g6) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g6 >> 31);
+            }
+        } else
+            for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++)
+                *x = (int32_t)((*x * (int64_t)g + (1 << 19)) >> 20);
+        i = ie;
     }
 
     for (int nsp = lc3_ns(dt, sr); i < nsp; i++)
@@ -446,10 +471,14 @@ static void rescale_fx(enum lc3_dt dt, enum lc3_srate sr_pcm, enum lc3_srate sr,
         [LC3_SRATE_48K] = {  876706528, 1239850262, 1518500250, 1753413056 },
     };
 
-    int64_t g = scale_q31[sr_pcm][sr];
+    int32_t g = scale_q31[sr_pcm][sr];
 
-    for (int i = 0, n = lc3_ns(dt, sr); i < n; i++)
-        X[i] = (int32_t)((X[i] * g + (1 << 30)) >> 31);
+    /* (x g + 2^30) >> 31 as the high word of (2 x) g plus the top bit of its low word (bit 30 of x g, the rounding
+     * bit). |x| < 2^30: the spectrum comes from 16-bit samples, |x| <= 32768 * 16 sqrt(2 / ns_pcm) (ns_pcm + nd) < 2^26 */
+    for (i32a_t *x = X, *xe = X + lc3_ns(dt, sr); x < xe; x++) {
+        int32_t u = (int32_t)((uint32_t)*x << 1);
+        *x = (int32_t)(((int64_t)u * g) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g >> 31);
+    }
 }
 
 /* TNS data with every filter off: what lc3_tns_analyze() returns when no filter is used */
@@ -482,7 +511,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
         rescale_fx(dt, encoder->sr_pcm, sr, X);
 
     uint64_t Eb[LC3_MAX_BANDS];
-    energy_fx(dt, sr, X, Eb);
+    fast_t_all = energy_fx(dt, sr, X, Eb);
 
     side->bw = bwdet_fx(dt, sr, Eb);
 
@@ -536,7 +565,10 @@ static int analyze(struct lc3_encoder *encoder,
 #endif
     }
 
-    memmove(xt - nt, xt + (ns-nt), nt * sizeof(*xt));
+    /* nt and ns - nt are even, the int16 delay line is 4-byte aligned: move words */
+    i32a_t *dst = (i32a_t *)(xt - nt), *src = (i32a_t *)(xt + (ns-nt));
+    for (int i = 0; i < nt / 2; i++)
+        dst[i] = src[i];
 
     /* --- Spectral --- */
 

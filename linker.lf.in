@@ -9,6 +9,7 @@ archive: lib@COMPONENT_NAME@.a
 entries:
     lc3:lc3_encode (noflash)
     lc3:apply_band_gains (noflash)
+    lc3:energy_fx (noflash)
     spec:lc3_spec_analyze_fx (noflash)
     spec:estimate_gain_fx (noflash)
     spec:compute_nbits_fx (noflash)
