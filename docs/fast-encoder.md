@@ -15,7 +15,7 @@ reference encoder, bit-exact with upstream (checked by `test/run.sh`, built only
 | LTPF analysis | float correlations | integer (`lc3_ltpf_analyse_fx`); left out, with no pitch signalled, at bitrates where the filter of the decoder has a null gain (48 kHz from 110 B in 10 ms, 83 B in 7.5 ms) |
 | TNS analysis and filter | float | integer (`lc3_tns_analyze_fx`): normalized autocorrelation, Schur recursion, lattice |
 | SNS analysis | float | integer, on every frame, gains in Q20 (`lc3_sns_analyze_fx`) |
-| spectral shaping, quantisation, coding | float | int32 Q4 (`lc3_spec_analyze_fx`, `lc3_spec_encode_fx`) |
+| spectral shaping, quantisation, coding | float | int32, Q4 with up to 16 more bits in quiet frames (`lc3_spec_analyze_fx`, `lc3_spec_encode_fx`) |
 
 Served: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded rate. LC3 Plus high resolution
 (and 2.5 / 5 ms frames) are not served: `lc3_setup_encoder()` returns NULL. The integer tables of the transform are
@@ -29,8 +29,8 @@ control (a few soft-float operations, `lc3_spec_analyze_fx`).
 Host gate (`sh test/run.sh`, gcc):
 
 * Integer MDCT against the float MDCT, 7.5 and 10 ms, 16 to 48 kHz: 91.0 to 92.3 dB SNR (floor 60 dB).
-* Integer SNS analysis against the float one: same bitstream data on 99.84 % (7.5 ms) and 99.69 % (10 ms) of the
-  frames (`test/sns_accuracy.c`).
+* Integer SNS analysis against the float one: same bitstream data on 99.83 % (7.5 ms) and 99.69 % (10 ms) of the
+  frames, in near silence on 97.78 % and 95.32 % (`test/sns_accuracy.c`).
 * Integer TNS analysis against the float one: same filters on over 99.6 % of the frames that use one, never more than
   one quantization step away; filtered spectrum within 99 dB (`test/tns_accuracy.c`).
 * Integer LTPF analysis against the float one, on frames that are not quiet: same pitch flag and same activation on at
@@ -48,8 +48,8 @@ advanced ODG from GstPEAQ at 48 kHz. The lower rates are covered by the conforma
 
 | condition | reference | fast | fast minus reference, per item |
 | --- | --- | --- | --- |
-| 48 kHz, 10 ms, 120 B | ODG -0.181 (worst item -0.361) | ODG -0.178 (-0.346) | ODG mean +0.003, worst -0.034 (soprano) |
-| 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.221 (-0.452) | ODG mean +0.006, worst -0.024 (soprano) |
+| 48 kHz, 10 ms, 120 B | ODG -0.181 (worst item -0.361) | ODG -0.174 (-0.346) | ODG mean +0.007, worst -0.002 (castanets) |
+| 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.218 (-0.451) | ODG mean +0.009, worst +0.000 (glockenspiel) |
 
 How the PEAQ scores are produced, with the tools, corpus and acceptance gate: [quality-eval.md](quality-eval.md).
 

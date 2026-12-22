@@ -2,7 +2,7 @@
  * same band energies of 7.5 and 10 ms frames: the share of frames with the same bitstream data, and on those frames
  * the largest relative error of the band gains. With no argument the signals are generated; with arguments, each is a
  * raw 16-bit 48 kHz PCM file (channels interleaved, the first channel is used), coded with 10 ms frames.
- * Gate: at least MIN_SAME of the frames with the same data, gains within MAX_GAIN_ERR on those frames. */
+ * Gate: at least MIN_SAME (MIN_SAME_QUIET in near silence) of the frames with the same data, gains within MAX_GAIN_ERR on those frames. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
@@ -12,7 +12,9 @@
 #include "sns.h"
 #include "tables.h"
 
+#define EB_ONE       65536   /* 1.0 in the format of the band energies */
 #define MIN_SAME     0.97
+#define MIN_SAME_QUIET 0.90 /* in near silence, where the energies have few significant bits */
 #define MAX_GAIN_ERR 2e-4
 
 static long frames, same, diff_shape, diff_cb;
@@ -29,11 +31,10 @@ static void check_frame(enum lc3_dt dt, enum lc3_srate sr, const float *x, float
     lc3_mdct_forward(dt, sr, sr, x, xd, y);
     lc3_energy_compute(dt, sr, y, e);
 
-    /* the integer path sees the energies of a Q4 spectrum: eb = 256 e */
+    /* the integer path sees the energies in Q16. The float path keeps its own: the rounding is part of the error */
     for (int i = 0; i < nb; i++) {
-        double v = (double)e[i] * 256;
-        eb[i] = v > 1.8e19 ? (uint64_t)1.8e19 : (uint64_t)llround(v);
-        e[i] = (float)((double)eb[i] / 256);
+        double v = (double)e[i] * EB_ONE;
+        eb[i] = v > 4.6e18 ? (uint64_t)4.6e18 : (uint64_t)llround(v);
     }
 
     struct lc3_sns_data df, dq;
@@ -107,11 +108,26 @@ static void generated(enum lc3_dt dt, enum lc3_srate sr)
     }
 }
 
+/* near silence: slow steps of 1 LSB, whose band energies are mostly far below 1 */
+static void quiet(enum lc3_dt dt, enum lc3_srate sr)
+{
+    enum { N = 48000 * 4 };
+    static int16_t pcm[N];
+    srand(13);
+
+    for (long i = 0, v = 0; i < N; i++) {
+        if (rand() % 700 == 0)
+            v = rand() % 3 - 1;
+        pcm[i] = (int16_t)v;
+    }
+    run_signal(dt, sr, pcm, N, 1);
+}
+
 /* prints the statistics gathered since the last call and clears them; returns 1 when they pass the gate */
-static int report(const char *what)
+static int report(const char *what, double min_same)
 {
     double share = (double)same / frames;
-    int ok = share >= MIN_SAME && max_err <= MAX_GAIN_ERR;
+    int ok = share >= min_same && max_err <= MAX_GAIN_ERR;
     printf("SNS int vs float, %s: %ld frames, same data %.2f%% (codebooks differ %ld, shape/gain/pulses differ %ld); "
            "band gains on those frames: mean rel err %.2e, max %.2e  %s\n",
            what, frames, 100 * share, diff_cb, diff_shape, n_err ? sum_err / n_err : 0, max_err, ok ? "ok" : "FAIL");
@@ -129,7 +145,11 @@ int main(int argc, char **argv)
             generated(dt, LC3_SRATE_16K);
             generated(dt, LC3_SRATE_32K);
             generated(dt, LC3_SRATE_48K);
-            ok &= report(dt == LC3_DT_7M5 ? "7.5 ms" : "10 ms");
+            ok &= report(dt == LC3_DT_7M5 ? "7.5 ms" : "10 ms", MIN_SAME);
+            quiet(dt, LC3_SRATE_16K);
+            quiet(dt, LC3_SRATE_32K);
+            quiet(dt, LC3_SRATE_48K);
+            ok &= report(dt == LC3_DT_7M5 ? "7.5 ms, near silence" : "10 ms, near silence", MIN_SAME_QUIET);
         }
     }
 
@@ -150,7 +170,7 @@ int main(int argc, char **argv)
         free(pcm);
     }
     if (argc >= 2)
-        ok &= report("files");
+        ok &= report("files", MIN_SAME);
 
     printf("SNS ACCURACY GATE: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

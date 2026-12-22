@@ -375,7 +375,8 @@ static bool fast_served(const struct lc3_encoder *encoder)
     return (encoder->dt == LC3_DT_7M5 || encoder->dt == LC3_DT_10M) && !lc3_hr(encoder->sr_pcm);
 }
 
-/* Band energies of the Q4 spectrum, kept as integers: Eb[i] = sum(x^2) / n / 256 in Q8 (so float e = Eb / 256).
+/* Band energies of the Q4 spectrum, kept as integers: Eb[i] = sum(x^2) / n / 256 in Q16 (so float e = Eb / 65536). The
+ * 8 bits below the unit of x^2 matter in near silence, where the mean over a band is below that unit.
  * Returns the OR over the spectrum of x ^ (x >> 31): |x| <= that value + 1 for every coefficient. */
 static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_srate sr, const i32a_t *x, uint64_t *Eb)
 {
@@ -419,33 +420,44 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
             }
         }
 
-        *Eb++ = (uint64_t)(s / (uint32_t)n) << (2 * sh);
+        *Eb++ = s >> 24 ? (uint64_t)(s / (uint32_t)n) << (2 * sh + 8) : (uint64_t)((s << 8) / (uint32_t)n) << (2 * sh);
     }
 
     return t_all;
 }
 
 /* Multiplies the Q4 spectrum by the Q20 gain of each band; the coefficients above the last band (nsp > lim[nb]
- * at 48 kHz) are set to 0. The product is rounded to nearest, ties up: (x g + 2^19) >> 20. With x << 6 and g << 6
- * (both in 32 bits) the 64-bit product is x g 2^12, whose high word is floor(x g / 2^20) and whose top bit is bit 19
- * of x g, the rounding bit. That needs |x| <= 2^25 (t_all < 2^25, from energy_fx(); the integer MDCT of 16-bit
- * samples stays below it) and g < 2^25; otherwise the product is formed in 64 bits. */
-static void apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, i32a_t *X)
+ * at 48 kHz) are set to 0. The result is in Q(4+h), with the h returned: up to 16 more bits as long as the product of
+ * the largest magnitude and gain stays below 2^19 (values above 2^15 cost time in estimate_gain_fx()). In near silence the coefficients far below the peak still decide the global
+ * gain: without these bits they round to 0 and the gain comes out too low.
+ * The product is rounded to nearest, ties up: (x g + 2^(19-h)) >> (20 - h). With x << sx, g << sg (both in 32 bits)
+ * and sx + sg = 12 + h, it is the high word of the 64-bit product plus the top bit of its low word, the rounding bit.
+ * |x| <= 2^bx (from energy_fx()) and g < 2^bg give bx + bg + h <= 47 (39 when h > 0), so such a pair of shifts exists; a larger product
+ * (not reached by the integer MDCT of 16-bit samples) is formed in 64 bits with h = 0. */
+static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, i32a_t *X)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
     int i = 0;
-    uint32_t t_all = fast_t_all;
+
+    uint32_t g_all = 1;
+    for (int ib = 0; ib < nb; ib++)
+        g_all |= (uint32_t)gq[ib];
+
+    int bx = 32 - __builtin_clz(fast_t_all | 1), bg = 32 - __builtin_clz(g_all);
+    int h = LC3_CLIP(39 - bx - bg, 0, 16);
+    int sx = LC3_MIN(31 - bx, 12 + h), sg = 12 + h - sx;
+    bool wide = sx < 0 || sg > 31 - bg;
 
     for (int ib = 0; ib < nb; ib++) {
         int32_t g = gq[ib];
         int ie = lim[ib+1];
 
-        if (t_all < (1u << 25) && (uint32_t)g < (1u << 25)) {
-            int32_t g6 = g << 6;
+        if (!wide) {
+            g <<= sg;
             for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++) {
-                int32_t u = (int32_t)((uint32_t)*x << 6);
-                *x = (int32_t)(((int64_t)u * g6) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g6 >> 31);
+                int32_t u = (int32_t)((uint32_t)*x << sx);
+                *x = (int32_t)(((int64_t)u * g) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g >> 31);
             }
         } else
             for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++)
@@ -455,10 +467,12 @@ static void apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *g
 
     for (int nsp = lc3_ns(dt, sr); i < nsp; i++)
         X[i] = 0;
+
+    return h;
 }
 
-/* lc3_bwdet_run() of bwdet.c for 7.5 and 10 ms frames, on the integer band energies (float e = Eb / 256): the same
- * regions and thresholds, compared in integers. Stage 1: sum(e) >= T n becomes sum(Eb) >= 256 T n. Stage 2:
+/* lc3_bwdet_run() of bwdet.c for 7.5 and 10 ms frames, on the integer band energies (float e = Eb / 65536): the same
+ * regions and thresholds, compared in integers. Stage 1: sum(e) >= T n becomes sum(Eb) >= 65536 T n. Stage 2:
  * e[i-l] > tc e[i] becomes Eb[i-l] 2^16 > tc_q16 Eb[i] on both values shifted right until the larger fits in 32 bits
  * (the compare is exact unless a value exceeds 2^32, then to 2^-32 relative). */
 static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint64_t *Eb)
@@ -498,7 +512,7 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
         for ( ; i < ie; i++)
             se += Eb[i];
 
-        if (se >= (uint64_t)(256 * (10 << (bw == LC3_BANDWIDTH_NB)) * (bwr[bw].ie - bwr[bw].is)))
+        if (se >= (uint64_t)(65536 * (10 << (bw == LC3_BANDWIDTH_NB)) * (bwr[bw].ie - bwr[bw].is)))
             bw0 = bw + 1;
     }
 
@@ -585,7 +599,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     side->bw = bwdet_fx(dt, sr, Eb);
 
     lc3_sns_analyze_fx(dt, sr, nbytes, Eb, att, &side->sns, fast_gq_scratch);
-    apply_band_gains(dt, sr, fast_gq_scratch, X);
+    int h = apply_band_gains(dt, sr, fast_gq_scratch, X);
 
     bool nn_flag = near_nyquist_fx(dt, sr, Eb);
     if (nn_flag)
@@ -595,7 +609,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
 
     lc3_spec_analyze_fx(dt, sr,
         nbytes, side->pitch_present, &side->tns,
-        &encoder->spec, X, fast_q_scratch, &side->spec);
+        &encoder->spec, X, h, fast_q_scratch, &side->spec);
 
     side->fast = true;
     return 0;

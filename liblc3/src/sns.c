@@ -1141,7 +1141,7 @@ static const uint32_t sns_ratio_q30[LC3_NUM_SRATE] = {
 /**
  * Scale factors, as compute_scale_factors() (the output in Q16)
  * Per band, with s[i] = e[i-1] + 2 e[i] + e[i+1] (e[-1] = e[0], e[64] = e[63]), the smoothed and pre-emphasized
- * energy is s[i] / 4 ge[i] / 256 and its log2 is log2(s[i]) - 10 + i g_tilt / 630 log2(10).
+ * energy is s[i] / 4 ge[i] / 65536 and its log2 is log2(s[i]) - 18 + i g_tilt / 630 log2(10).
  */
 static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     const uint64_t *eb, bool att, int32_t *scf)
@@ -1189,7 +1189,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     int32_t l_floor = -32 * 65536;
 
     if (e_sum) {
-        int32_t l = log2_fx(e_sum) + ((sh - 22) << 16) - 1264040;
+        int32_t l = log2_fx(e_sum) + ((sh - 30) << 16) - 1264040;
         l_floor = l > l_floor ? l : l_floor;
     }
 
@@ -1198,7 +1198,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     int32_t tilt = sns_tilt_q24[sr];
 
     for (int i = 0; i < LC3_MAX_BANDS; i++) {
-        int32_t v = s[i] ? log2_fx(s[i]) - (10 << 16) + ((i * tilt + (1 << 7)) >> 8) : l_floor;
+        int32_t v = s[i] ? log2_fx(s[i]) - (18 << 16) + ((i * tilt + (1 << 7)) >> 8) : l_floor;
         l[i] = v > l_floor ? v : l_floor;
     }
 

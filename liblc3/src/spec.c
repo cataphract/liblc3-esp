@@ -967,8 +967,9 @@ int lc3_spec_decode(lc3_bits_t *bits,
 /* ----------------------------------------------------------------------------
  *  Integer spectrum path (fast encoder, lc3_fast_encode 1)
  *
- *  The spectrum is an int32 array in Q4 (value x 16) from the MDCT to the bitstream: no float on the per-coefficient
- *  path. Quantized values are Q4 too (q = x * g_inv * 16), so 6/16 and 10/16 of the float code are 6 and 10 here.
+ *  The spectrum is an int32 array in Q4 (value x 16) from the MDCT to the spectral shaping, then in Q(4+h) with h
+ *  chosen in each frame: no float on the per-coefficient path. Quantized values are Q4 (q = x * g_inv * 16), so 6/16
+ *  and 10/16 of the float code are 6 and 10 here.
  * -------------------------------------------------------------------------- */
 
 #include <math.h>
@@ -1178,9 +1179,9 @@ static int32_t fx_db32_q16(uint32_t v)
 }
 
 /**
- * Global gain estimation, integer (see estimate_gain)
+ * Global gain estimation, integer (see estimate_gain), of the spectrum x in Q(4+h)
  */
-static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
+static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x, int h,
     int nbytes, int nbits_budget, float nbits_off, int g_off, bool *reset_off, int *g_min)
 {
     (void)nbytes;
@@ -1189,7 +1190,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
     uint32_t x_max = 0;
 
     /* sum of the squares of each block of 4 in 32 bits: the block is shifted right by s until its largest value fits
-     * in 15 bits, and 2 s x 3.01 dB is added back to the level */
+     * in 15 bits, and 2 (s - h) x 3.01 dB is added to the level */
     for (int i = 0; i < n4; i++) {
         uint32_t a0 = (uint32_t)fx_abs(x[4*i + 0]), a1 = (uint32_t)fx_abs(x[4*i + 1]);
         uint32_t a2 = (uint32_t)fx_abs(x[4*i + 2]), a3 = (uint32_t)fx_abs(x[4*i + 3]);
@@ -1199,7 +1200,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
         if (m > x_max) x_max = m;
 
         a0 >>= s; a1 >>= s; a2 >>= s; a3 >>= s;
-        e[i] = fx_db32_q16(a0*a0 + a1*a1 + a2*a2 + a3*a3) + s * 394566;
+        e[i] = fx_db32_q16(a0*a0 + a1*a1 + a2*a2 + a3*a3) + (m ? s - h : 0) * 394566;
         e_sum += e[i] >> 4;
     }
 
@@ -1254,6 +1255,8 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
         g += slope ? (d + (up ? slope - 1 : 0)) / slope : up ? 1 : -1;
     }
 
+    x_max = (x_max + (1u << h) - 1) >> h;   /* Q4, rounded up */
+
     *g_min = 255 - g_off;
     for (int i = 128 ; i > 0; i >>= 1)
         if (fx_lim1[*g_min - i - FX_G_MIN] > x_max)
@@ -1282,8 +1285,8 @@ static inline uint32_t quantize1_fx(int32_t xi, uint32_t gm, int gs, bool wide, 
 /**
  * Quantization and bit consumption (see quantize and compute_nbits), integer, in one pass over the spectrum.
  *
- * Quantization: q = x * 10^(-g/28), both Q4, for the whole spectrum. q = (|x| * gm) >> gs, with the product on 64
- * bits, limited to 0x3fffffff. gs is 0 or more for the table range. For gs >= 32 the product is
+ * Quantization: q = x * 10^(-g/28), x in Q(4+h) and q in Q4, for the whole spectrum. q = (|x| * gm) >> gs, with the
+ * product on 64 bits, limited to 0x3fffffff. gs is the shift of the table (0 or more) plus h. For gs >= 32 the product is
  * mulhu(|x|, gm) >> (gs - 32), below 2^29 (|x| < 2^31, gm < 2^30). Else, with the product hi:lo, the result is
  * hi << (32 - gs) | lo >> gs as long as hi < 2^(gs - 2); above, it is limited. That needs 2 <= gs <= 31: for 0 and 1,
  * gm and gs are both scaled up by 2 (gm < 2^30, so gm << 2 still fits 32 bits).
@@ -1298,10 +1301,10 @@ static inline uint32_t quantize1_fx(int32_t xi, uint32_t gm, int gs, bool wide, 
  * return          The bits of the whole spectrum including the LSB bits, whatever the budget
  */
 static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int g_int,
-    const int32_t *x, int32_t *q, int *n, int nbits_budget, bool *p_lsb_mode)
+    const int32_t *x, int h, int32_t *q, int *n, int nbits_budget, bool *p_lsb_mode)
 {
     uint32_t gm = fx_gm[g_int - FX_G_MIN];
-    int gs = fx_gs[g_int - FX_G_MIN];
+    int gs = fx_gs[g_int - FX_G_MIN] + h;
     bool wide = gs >= 32;
     uint32_t hi_max = 0;
 
@@ -1328,10 +1331,10 @@ static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int 
 
     nbits_budget *= 2048;
 
-    for (int h = 0; h < 2; h++) {
-        const uint8_t *index = lc3_spectrum_index_fx[high_rate][h];
+    for (int half = 0; half < 2; half++) {
+        const uint8_t *index = lc3_spectrum_index_fx[high_rate][half];
 
-        for ( ; i < LC3_MIN(ne, (ne + 2) >> (1 - h)); i += 2) {
+        for ( ; i < LC3_MIN(ne, (ne + 2) >> (1 - half)); i += 2) {
 
             uint32_t a = (quantize1_fx(x[i+0], gm, gs, wide, hi_max, q + i+0) + 6) >> 4;
             uint32_t b = (quantize1_fx(x[i+1], gm, gs, wide, hi_max, q + i+1) + 6) >> 4;
@@ -1554,7 +1557,7 @@ void lc3_spec_analyze_fx(
     enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     bool pitch, const lc3_tns_data_t *tns,
     struct lc3_spec_analysis *spec,
-    const int32_t *x, int32_t *q, struct lc3_spec_side *side)
+    const int32_t *x, int h, int32_t *q, struct lc3_spec_side *side)
 {
     bool reset_off;
 
@@ -1575,10 +1578,10 @@ void lc3_spec_analyze_fx(
     int g_off = resolve_gain_offset(sr, nbytes);
 
     int g_min, g_int = estimate_gain_fx(dt, sr,
-        x, nbytes, nbits_budget, nbits_off, g_off, &reset_off, &g_min);
+        x, h, nbytes, nbits_budget, nbits_off, g_off, &reset_off, &g_min);
 
     int nbits = quantize_nbits_fx(dt, sr, nbytes, g_int,
-        x, q, &side->nq, nbits_budget, &side->lsb_mode);
+        x, h, q, &side->nq, nbits_budget, &side->lsb_mode);
 
     spec->nbits_off = reset_off ? 0 : nbits_off;
     spec->nbits_spare = reset_off ? 0 : nbits_budget - nbits;
@@ -1588,7 +1591,7 @@ void lc3_spec_analyze_fx(
 
     if (g_adj)
         quantize_nbits_fx(dt, sr, nbytes, g_int + g_adj,
-            x, q, &side->nq, nbits_budget, &side->lsb_mode);
+            x, h, q, &side->nq, nbits_budget, &side->lsb_mode);
 
     side->g_idx = g_int + g_adj + g_off;
 }

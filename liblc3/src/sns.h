@@ -97,7 +97,7 @@ void lc3_sns_synthesize(enum lc3_dt dt, enum lc3_srate sr,
     const lc3_sns_data_t *data, const float *x, float *y);
 
 
-/* SNS analysis of the fast encoder, on the integer band energies (float e = eb / 256) with no float (see sns.c): the
+/* SNS analysis of the fast encoder, on the integer band energies (float e = eb / 65536) with no float (see sns.c): the
  * scale factors are kept in Q16 and the band gains returned in Q20 (gains times 2^20, limited to 2147483520) */
 void lc3_sns_analyze_fx(
     enum lc3_dt dt, enum lc3_srate sr, int nbytes,

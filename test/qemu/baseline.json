@@ -240,7 +240,7 @@
   "hash": "618cd9ec8d8f94ac"
  },
  "enc8m_speech_noltpf": {
-  "mean instructions": 51548,
+  "mean instructions": 52725,
   "worst instructions": 61348,
   "state": 156,
   "tables": 1000,

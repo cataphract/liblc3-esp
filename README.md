@@ -55,8 +55,8 @@ items (worst item):
 
 | frame, bytes per channel | reference encoder | fast encoder |
 | --- | --- | --- |
-| 10 ms, 120 B | -0.181 (-0.361) | -0.178 (-0.346) |
-| 7.5 ms, 90 B | -0.227 (-0.471) | -0.221 (-0.452) |
+| 10 ms, 120 B | -0.181 (-0.361) | -0.174 (-0.346) |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.218 (-0.451) |
 
 The fast encoder and decoder pass the encoder, decoder and encoder-decoder tests of the Bluetooth LC3 conformance
 software (V1.0.10) at 8, 16, 24, 32 and 48 kHz, 7.5 and 10 ms (run with GstPEAQ; not a qualification). See
