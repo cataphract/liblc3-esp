@@ -982,9 +982,16 @@ static void store_s16_fx(
     const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
-    for ( ; ns > 0; ns--, xs++, pcm += stride) {
-        int32_t s = (*xs + (1 << 9)) >> 10;
-        *pcm = LC3_SAT16(s);
+    /* two samples per iteration (ns is even), one range test for both */
+    for (const dec_i32a *xe = xs + ns; xs < xe; xs += 2, pcm += 2 * stride) {
+        int32_t s0 = (xs[0] + (1 << 9)) >> 10;
+        int32_t s1 = (xs[1] + (1 << 9)) >> 10;
+
+        if (((uint32_t)(s0 + (1 << 15)) | (uint32_t)(s1 + (1 << 15))) >> 16)
+            s0 = LC3_SAT16(s0), s1 = LC3_SAT16(s1);
+
+        pcm[0] = s0;
+        pcm[stride] = s1;
     }
 }
 
@@ -1153,22 +1160,31 @@ static int shape_fx(enum lc3_dt dt, enum lc3_srate sr,
     for (int i = 0, ib = 0; ib < nb; ib++) {
         int a = 30 - p[ib];
         int r = e + a + s0 - 3 - n[ib];
+        int ie = lim[ib+1];
 
         if (!p[ib] || r >= 31) {
-            for ( ; i < lim[ib+1]; i++)
+            for ( ; i < ie; i++)
                 y[i] = 0;
             continue;
         }
 
         int32_t mb = m[ib];
+        const int32_t *xp = x + i;
+        dec_i32a *yp = y + i, *ye = y + ie;
+        i = ie;
 
-        if (r > 0) {
+        if (a < 0) {    /* a peak of 31 bits or more (after the TNS filter) */
+            for ( ; yp < ye; xp++, yp++) {
+                int32_t v = dec_mulh(*xp >> -a, mb);
+                *yp = r > 0 ? (v + (1 << (r - 1))) >> r : v << -r;
+            }
+        } else if (r > 0) {
             int32_t rnd = 1 << (r - 1);
-            for ( ; i < lim[ib+1]; i++)
-                y[i] = (dec_mulh(a >= 0 ? x[i] << a : x[i] >> -a, mb) + rnd) >> r;
+            for ( ; yp < ye; xp++, yp++)
+                *yp = (dec_mulh(*xp << a, mb) + rnd) >> r;
         } else
-            for ( ; i < lim[ib+1]; i++)
-                y[i] = dec_mulh(a >= 0 ? x[i] << a : x[i] >> -a, mb) << -r;
+            for ( ; yp < ye; xp++, yp++)
+                *yp = dec_mulh(*xp << a, mb) << -r;
     }
 
     return e;
