@@ -13,6 +13,7 @@ set(lc3_srcs
     liblc3/src/sns.c
     liblc3/src/spec.c
     liblc3/src/tables.c
+    liblc3/src/tables_fx.c
     liblc3/src/tns.c
 )
 

@@ -192,25 +192,24 @@ LC3_EXPORT int lc3_delay_samples(int dt_us, int sr_hz)
 /* Scratch of the fast encoder, alive only within one lc3_encode() call and shared by all encoders: calls to
  * lc3_encode() must not run concurrently. fast_q_scratch holds the quantized spectrum (Q4) for the bitstream. With
  * the compact state it also holds the time samples of the frame until the MDCT has consumed them (the quantized
- * spectrum is written later), and fast_x_scratch the spectrum (Q4) from the MDCT to the quantizer; otherwise the
- * encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
+ * spectrum is written later; 16-bit input is read where the caller has it instead), and fast_x_scratch the spectrum
+ * (Q4) from the MDCT to the quantizer; otherwise the encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
 #if LC3_STATE_COMPACT
 static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
 #define fast_x_scratch fast_scratch.x
 #define fast_q_scratch fast_scratch.q
-_Static_assert(sizeof(fast_scratch.q) >= (LC3_ENCODER_FAST_HIST + 480) * sizeof(int16_t), "time samples must fit in q");
+_Static_assert(sizeof(fast_scratch.q) >= 480 * sizeof(int16_t), "time samples must fit in q");
 #else
 static int32_t fast_q_scratch[480];
 #endif
 
 /**
- * Time samples of the frame (the LC3_ENCODER_FAST_HIST samples of the previous frame before them in the compact
- * state)
+ * Time samples of the frame
  */
 static int16_t *encoder_xt(struct lc3_encoder *encoder)
 {
 #if LC3_STATE_COMPACT
-    return (int16_t *)fast_q_scratch + LC3_ENCODER_FAST_HIST;
+    return (int16_t *)fast_q_scratch;
 #else
     return (int16_t *)encoder->x + encoder->xt_off;
 #endif
@@ -533,17 +532,17 @@ static void tns_off(enum lc3_dt dt, enum lc3_bandwidth bw, int nbytes, lc3_tns_d
 }
 
 /**
- * Spectral analysis of the fast encoder, on the time samples already in the
- * encoder (the delay line `xd` holds int16 samples)
+ * Spectral analysis of the fast encoder (the delay line `xd` holds int16
+ * samples)
+ * x, stride       Time samples of the frame, and count between two consecutives
  * return          0 on success, -1 when the integer MDCT has no tables
  */
 static int analyze_fast(struct lc3_encoder *encoder,
-    int nbytes, bool att, struct side_data *side)
+    const int16_t *x, int stride, int nbytes, bool att, struct side_data *side)
 {
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr;
 
-    int16_t *xt = encoder_xt(encoder);
 #if LC3_STATE_COMPACT
     int16_t *xd = (int16_t *)(encoder->x + LC3_ENCODER_FAST_HIST / 2);
     i32a_t *X = (i32a_t *)fast_x_scratch;
@@ -552,7 +551,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     i32a_t *X = (i32a_t *)(encoder->x + encoder->xs_off);
 #endif
 
-    if (lc3_mdct_forward_fx_q4(dt, encoder->sr_pcm, xt, xd, (int32_t *)X) != 0)
+    if (lc3_mdct_forward_fx_q4(dt, encoder->sr_pcm, x, stride, xd, (int32_t *)X) != 0)
         return -1;
 
     if (encoder->sr_pcm != sr)
@@ -579,12 +578,14 @@ static int analyze_fast(struct lc3_encoder *encoder,
 /**
  * Frame Analysis
  * encoder         Encoder state
+ * x, stride       Time samples of the frame, and count between two consecutives
+ *                 (those in the encoder with stride 1, for the reference encoder)
  * nbytes          Size in bytes of the frame
  * side            Return frame data
  * return          0 on success, -1 when the fast encoder cannot run
  */
 static int analyze(struct lc3_encoder *encoder,
-    int nbytes, struct side_data *side)
+    const int16_t *x, int stride, int nbytes, struct side_data *side)
 {
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr;
@@ -602,28 +603,27 @@ static int analyze(struct lc3_encoder *encoder,
 
     side->fast = false;
 #if LC3_STATE_COMPACT
-    /* the samples before the frame, kept in the encoder, and after it for the next frame (nt and ns are even, the
-     * buffers are 4-byte aligned) */
-    i32a_t *hist = (i32a_t *)encoder->x;
-    for (int i = 0; i < LC3_ENCODER_FAST_HIST / 2; i++)
-        ((i32a_t *)(xt - LC3_ENCODER_FAST_HIST))[i] = hist[i];
+    int16_t *hist = (int16_t *)encoder->x;   /* the samples before the frame, kept in the encoder */
+#else
+    int16_t *hist = xt - LC3_ENCODER_FAST_HIST;
 #endif
-    bool att = lc3_attdet_run(dt, sr_pcm, nbytes, &encoder->attdet, xt);
+    bool att;
 
     if (lc3_fast_encode) {
+        att = lc3_attdet_run_fx(dt, sr_pcm, nbytes, &encoder->attdet, hist, x, stride);
         side->pitch_present = false;
         lc3_ltpf_disable(&side->ltpf);
     } else {
 #if LC3_REFERENCE_PATHS
+        att = lc3_attdet_run(dt, sr_pcm, nbytes, &encoder->attdet, xt);
         side->pitch_present =
             lc3_ltpf_analyse(dt, sr_pcm, &encoder->ltpf, xt, &side->ltpf);
 #endif
     }
 
 #if LC3_STATE_COMPACT
-    i32a_t *dst = hist, *src = (i32a_t *)(xt + (ns-LC3_ENCODER_FAST_HIST));
-    for (int i = 0; i < LC3_ENCODER_FAST_HIST / 2; i++)
-        dst[i] = src[i];
+    for (int i = 0; i < LC3_ENCODER_FAST_HIST; i++)
+        hist[i] = x[(ns - LC3_ENCODER_FAST_HIST + i) * stride];
 #else
     /* nt and ns - nt are even, the int16 delay line is 4-byte aligned: move words */
     i32a_t *dst = (i32a_t *)(xt - nt), *src = (i32a_t *)(xt + (ns-nt));
@@ -634,7 +634,7 @@ static int analyze(struct lc3_encoder *encoder,
     /* --- Spectral --- */
 
     if (lc3_fast_encode)
-        return analyze_fast(encoder, nbytes, att, side);
+        return analyze_fast(encoder, x, stride, nbytes, att, side);
 
 #if LC3_REFERENCE_PATHS
     float e[LC3_MAX_BANDS];
@@ -797,9 +797,14 @@ LC3_EXPORT int lc3_encode(struct lc3_encoder *encoder,
 
     struct side_data side;
 
-    load[fmt](encoder, pcm, stride);
+    const int16_t *x = pcm;
 
-    if (analyze(encoder, nbytes, &side) < 0)
+    if (!LC3_STATE_COMPACT || fmt != LC3_PCM_FORMAT_S16) {
+        load[fmt](encoder, pcm, stride);
+        x = encoder_xt(encoder), stride = 1;
+    }
+
+    if (analyze(encoder, x, stride, nbytes, &side) < 0)
         return -1;
 
     encode(encoder, &side, nbytes, out);

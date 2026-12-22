@@ -20,7 +20,8 @@ Served: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded 
 (and 2.5 / 5 ms frames) are not served: `lc3_setup_encoder()` returns NULL. The integer tables of the transform are
 built on the heap by the first setup of a frame duration and rate (never freed; run setups from one task). The
 quantized spectrum and the SNS gains live in statics shared by all encoders, so `lc3_encode()` calls must not run
-concurrently. The per-frame code holds no float operation.
+concurrently. The per-frame code computes on integers, except the smoothed offset of the bit budget in the rate
+control (a few soft-float operations, `lc3_spec_analyze_fx`).
 
 ## Accuracy and quality
 

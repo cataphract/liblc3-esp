@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: the symbol writers take the cumulative frequencies as a plain table. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -276,17 +277,16 @@ LC3_HOT static inline void lc3_wloc_put_bits(
 }
 
 /**
- * Put arithmetic coder symbol, as lc3_put_symbol()
+ * Put arithmetic coder symbol, as lc3_put_symbol(). lows: the model, a row of lc3_spectrum_lows_fx
  */
 LC3_HOT static inline void lc3_wloc_put_symbol(
     lc3_bits_t *bits, struct lc3_wloc *w,
-    const struct lc3_ac_model *model, unsigned s)
+    const uint16_t *lows, unsigned s)
 {
-    const struct lc3_ac_symbol *symbols = model->s;
-    unsigned range = w->range >> 10;
+    unsigned range = w->range >> 10, low = lows[s];
 
-    w->low += range * symbols[s].low;
-    w->range = range * symbols[s].range;
+    w->low += range * low;
+    w->range = range * (lows[s+1] - low);
 
     w->carry |= w->low >> 24;
     w->low &= 0xffffff;
@@ -303,13 +303,13 @@ LC3_HOT static inline void lc3_wloc_put_symbol(
 }
 
 /**
- * Put arithmetic coder symbol 0, as lc3_wloc_put_symbol(bits, w, model, 0): the interval of symbol 0 starts at 0
+ * Put arithmetic coder symbol 0, as lc3_wloc_put_symbol(bits, w, lows, 0): the interval of symbol 0 starts at 0
  * in every model, so only the range changes
  */
 LC3_HOT static inline void lc3_wloc_put_symbol0(
-    lc3_bits_t *bits, struct lc3_wloc *w, const struct lc3_ac_model *model)
+    lc3_bits_t *bits, struct lc3_wloc *w, const uint16_t *lows)
 {
-    w->range = (w->range >> 10) * model->s[0].range;
+    w->range = (w->range >> 10) * lows[1];
 
     if (w->range < 0x10000) {
         bits->ac.low = w->low;

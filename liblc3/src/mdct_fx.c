@@ -39,14 +39,17 @@ static inline uint32_t mh2(int32_t a, int32_t wa, int32_t b, int32_t wb)
 }
 
 struct fx_tab {
-    int ns, nd, n4, nb3, nb2;
-    int16_t *win;                 /* ns + nd, Q14 */
+    int ns, nd, n4;
+    int8_t nb3, nb2;
+    int8_t bf4_step[3];           /* the entries of bf4 a stage uses: one every so many */
+    int16_t *win;                 /* ns + nd, Q14: window of the forward transform (lc3_mdct_fx_forward_ready()) */
     int32_t *rot;                 /* n4 complex, Q31 (re, im interleaved) */
     int32_t *bf3[2];              /* [n3 * 2 complex] Q31: the twiddles of x1 and x2 */
     int n3[2];
     int32_t *bf2[5];              /* [n2 complex] Q31 */
     int n2[5];
-    int32_t *bf4[3];              /* radix-4 pairs of bf2 stages (a > 1): [a * 3 complex] t, t^2, t^3 Q31 */
+    int32_t *bf4[3];              /* radix-4 pairs of bf2 stages (a > 1): [a * 3 complex] t, t^2, t^3 Q31; all stages
+                                   * share the table of the last one */
     int32_t *iwin;                /* ns + nd, Q30: window of the inverse transform (built by lc3_mdct_fx_ready()) */
 };
 
@@ -69,19 +72,13 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
         return NULL;
 
     const struct lc3_mdct_rot_def *rot = lc3_mdct_rot[dt][sr];
-    const float *win = lc3_mdct_win[dt][sr];
     t->ns = lc3_ns(dt, sr);
     t->nd = lc3_nd(dt, sr);
     t->n4 = rot->n4;
 
-    t->win = malloc((t->ns + t->nd) * sizeof(int16_t));
     t->rot = malloc(t->n4 * 2 * sizeof(int32_t));
-    if (!t->win || !t->rot)
+    if (!t->rot)
         goto fail;
-    for (int i = 0; i < t->ns + t->nd; i++) {
-        long r = lrintf(win[i] * 16384.0f);
-        t->win[i] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
-    }
     for (int i = 0; i < t->n4; i++) {
         t->rot[2*i  ] = q31(rot->w[i].re);
         t->rot[2*i+1] = q31(rot->w[i].im);
@@ -124,11 +121,18 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
     }
 
     /* two consecutive radix-2 stages (n2 = a, 2a) merge into one radix-4 stage with twiddles t, t^2, t^3 where
-     * t = exp(-2 pi i j / 4a) is the twiddle of the second stage; the first stage's twiddle is t^2 */
-    for (int p = 0; p < np; p++) {
+     * t = exp(-2 pi i j / 4a) is the twiddle of the second stage; the first stage's twiddle is t^2. The next pair has
+     * 4 a: its entry 4 j is entry j of this one, so only the last pair needs a table */
+    for (int p = np - 1; p >= 0; p--) {
         int s2 = 2*p, a = t->n2[s2];
         if (a == 1)
             continue;   /* a = 1: the twiddles are 1 and -i, handled without multiplications */
+        t->bf4_step[p] = 1;
+        if (p < np - 1) {
+            t->bf4[p] = t->bf4[p + 1];
+            t->bf4_step[p] = 4 * t->bf4_step[p + 1];
+            continue;
+        }
         const struct lc3_fft_bf2_twiddles *w1 = lc3_fft_twiddles_bf2[s2][i3];
         const struct lc3_fft_bf2_twiddles *w2 = lc3_fft_twiddles_bf2[s2 + 1][i3];
         t->bf4[s2 / 2] = malloc(a * 6 * sizeof(int32_t));
@@ -233,15 +237,15 @@ static inline void fft_bf2(int n2, const int32_t *tw, const cx_t *x, cx_t *y, in
 
 /* Two radix-2 stages (n2 = a, 2a) as one radix-4 stage. n = the count of the first stage. With
  * C' = t*C, B' = t^2*B, D' = t^3*D:  z0 = A+C'+B'+D', z2 = A-C'+B'-D', z1 = A-B'-i(C'-D'), z3 = A-B'+i(C'-D').
- * Inputs A, C, B, D are q = n*a/2 apart, outputs z0..z3 are a apart. */
-static inline void fft_bf4(int a, const int32_t *tw, const cx_t *x, cx_t *y, int n)
+ * Inputs A, C, B, D are q = n*a/2 apart, outputs z0..z3 are a apart; the twiddles are every step-th entry of tw. */
+static inline void fft_bf4(int a, const int32_t *tw, int step, const cx_t *x, cx_t *y, int n)
 {
     int q = n * a / 2;
     const cx_t *xa = x, *xc = x + q, *xb = x + 2*q, *xd = x + 3*q;
 
-    for (int i = 0; i < n / 2; i++, y += 4*a)
-        for (int j = 0; j < a; j++, xa++, xb++, xc++, xd++) {
-            const int32_t *w = tw + 6*j;
+    for (int i = 0; i < n / 2; i++, y += 4*a) {
+        const int32_t *w = tw;
+        for (int j = 0; j < a; j++, xa++, xb++, xc++, xd++, w += 6*step) {
             int32_t cr = xc->re, ci = xc->im, br = xb->re, bi = xb->im, dr = xd->re, di = xd->im;
 
             int32_t c_r = mac2_q31(cr, w[0], -ci, w[1]), c_i = mac2_q31(ci, w[0], cr, w[1]);
@@ -258,6 +262,7 @@ static inline void fft_bf4(int a, const int32_t *tw, const cx_t *x, cx_t *y, int
             y[j + a].re   = ur + ei;  y[j + a].im   = ui - er;      /* A-B' - i(C'-D') */
             y[j + 3*a].re = ur - ei;  y[j + 3*a].im = ui + er;      /* A-B' + i(C'-D') */
         }
+    }
 }
 
 /* The same with a = 1 (t = 1): no multiplications, exact */
@@ -295,7 +300,7 @@ static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y
         if (a == 1)
             fft_bf4_a1(y[is], y[is ^ 1], n);
         else
-            fft_bf4(a, t->bf4[i2 / 2], y[is], y[is ^ 1], n);
+            fft_bf4(a, t->bf4[i2 / 2], t->bf4_step[i2 / 2], y[is], y[is ^ 1], n);
         n >>= 1;
     }
 
@@ -309,7 +314,7 @@ static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y
 
 /* the output carries FX_G + 1 more fractional bits than the Q14 window product (below 2^16, so below 2^22) */
 #define WIN_SH (14 - FX_G - 1)
-static void mdct_window(const struct fx_tab *t, const int16_t *x, int16_t *d, int32_t *y)
+static void mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int16_t *d, int32_t *y)
 {
     const int16_t *win = t->win;
     int ns = t->ns, nd = t->nd;
@@ -317,24 +322,32 @@ static void mdct_window(const struct fx_tab *t, const int16_t *x, int16_t *d, in
     const int16_t *w0 = win, *w1 = w0 + ns;
     const int16_t *w2 = w1, *w3 = w2 + nd;
 
-    const int16_t *x0 = x + ns-nd, *x1 = x0;
+    const int16_t *x0 = x + (ns-nd) * stride, *x1 = x0;
     int32_t *y0 = y + ns/2, *y1 = y0;
     int16_t *d0 = d, *d1 = d + nd;
 
     while (x1 > x) {
-        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> WIN_SH;
+        x1 -= stride;
+        *(--y0) = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
+        *(y1++) = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        x0 += stride;
 
-        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> WIN_SH;
+        x1 -= stride;
+        *(--y0) = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
+        *(y1++) = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        x0 += stride;
     }
 
-    for (x1 += ns; x0 < x1; ) {
+    for (x1 += ns * stride; x0 < x1; ) {
         *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> WIN_SH;
+        x1 -= stride;
+        *(y1++) = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        x0 += stride;
 
         *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> WIN_SH;
+        x1 -= stride;
+        *(y1++) = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        x0 += stride;
     }
 }
 
@@ -390,17 +403,20 @@ static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, i32a_t *y)
 }
 
 int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
-    const int16_t *x, int16_t *d, int32_t *y)
+    const int16_t *x, int stride, int16_t *d, int32_t *y)
 {
-    const struct fx_tab *t = get_tab(dt, sr);
-    if (!t)
-        return -1;
+    const struct fx_tab *t = tabs[dt][sr];
+    if (!t || !t->win) {
+        if (lc3_mdct_fx_forward_ready(dt, sr) != 0)
+            return -1;
+        t = tabs[dt][sr];
+    }
 
     cx_t buffer[LC3_MAX_NS / 2];
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
 
-    mdct_window(t, x, d, (int32_t *)buffer);
+    mdct_window(t, x, stride, d, (int32_t *)buffer);
     mdct_pre_fft(t, (int32_t *)buffer, buffer);
     cx_t *r = fft(t, buffer, ns/2, buffer, z);
     mdct_post_fft_q4(t, r, (i32a_t *)y);
@@ -409,7 +425,22 @@ int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
 
 int lc3_mdct_fx_forward_ready(enum lc3_dt dt, enum lc3_srate sr)
 {
-    return get_tab(dt, sr) ? 0 : -1;
+    struct fx_tab *t = get_tab(dt, sr);
+    if (!t)
+        return -1;
+    if (t->win)
+        return 0;
+
+    const float *win = lc3_mdct_win[dt][sr];
+    int16_t *iwin = malloc((t->ns + t->nd) * sizeof(int16_t));
+    if (!iwin)
+        return -1;
+    for (int i = 0; i < t->ns + t->nd; i++) {
+        long r = lrintf(win[i] * 16384.0f);
+        iwin[i] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
+    }
+    t->win = iwin;
+    return 0;
 }
 
 /* ---- inverse MDCT (fast decoder) ----

@@ -18,7 +18,7 @@ idf.py -C "$APP" -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" build
 ELF="$BUILD/c6_encode.elf"
 fail=0
 # some names exist twice (fft is also a function of the float MDCT, which stays in flash): any copy in RAM counts
-for sym in lc3_encode fft lc3_mdct_forward_fx_q4 lc3_spec_encode_fx lc3_spectrum_models; do
+for sym in lc3_encode fft lc3_mdct_forward_fx_q4 lc3_spec_encode_fx lc3_spectrum_lows_fx; do
     addr=$(riscv32-esp-elf-nm "$ELF" | awk -v s="$sym" '$3 == s && $1 ~ /^408[0-7]/ {print $1; exit}')
     if [ -n "$addr" ]; then
         echo "IRAM ok: $sym at $addr"

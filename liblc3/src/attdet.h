@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: lc3_attdet_run_fx() added */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -32,6 +33,14 @@
  */
 bool lc3_attdet_run(enum lc3_dt dt, enum lc3_srate sr,
     int nbytes, lc3_attdet_analysis_t *attdet, const int16_t *x);
+
+/**
+ * Time domain attack detector of the fast encoder, same result
+ * h               The 6 samples before x
+ * x, stride       Input samples, and count between two consecutives
+ */
+bool lc3_attdet_run_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    lc3_attdet_analysis_t *attdet, const int16_t *h, const int16_t *x, int stride);
 
 
 #endif /* __LC3_ATTDET_H */

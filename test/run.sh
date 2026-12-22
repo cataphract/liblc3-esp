@@ -13,6 +13,7 @@
 #      bitstreams (SNR >= 70 dB, max deviation <= 16 LSB; 7.5/10 ms, 16-48 kHz, 5 % loss, random payloads)
 #   7. decoding at lc3_fast_decode 0 must be bit-exact with pristine upstream (PCM hash, with lost frames)
 #   8. test/noref.sh: LC3_REFERENCE_PATHS 0 gives the same fast output and refuses the reference-only configurations
+#   9. liblc3/src/tables_fx.c is what test/gen_tables_fx.c makes from tables.c
 # Exit status is non-zero on any failure.
 UPSTREAM_BASE=96a3af0beb5487aca3b98a4b992a539a1f6d80d1   # the upstream release merged into liblc3/ (see CONTRIBUTING.md)
 
@@ -32,6 +33,10 @@ gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/encode_dump.c" $SRCS -lm -o "$W/dump
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/sns_accuracy.c" $SRCS -lm -o "$W/sns_accuracy"
 gcc $FLAGS -I"$L/include" -I"$L/src" -I"$ROOT/include" "$HERE/decode_accuracy.c" $SRCS -lm -o "$W/decode_accuracy"
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/decode_dump.c" $SRCS -lm -o "$W/ddump_ours"
+gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/gen_tables_fx.c" "$L/src/tables.c" -lm -o "$W/gen_tables_fx"
+"$W/gen_tables_fx" > "$W/tables_fx.c"
+cmp "$W/tables_fx.c" "$L/src/tables_fx.c" || { echo "TABLES: tables_fx.c is not what gen_tables_fx.c prints"; exit 1; }
+echo "TABLES: tables_fx.c matches tables.c"
 "$W/mdct_accuracy"
 "$W/sns_accuracy"
 "$W/quality"

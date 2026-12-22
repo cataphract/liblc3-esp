@@ -41,7 +41,7 @@ int main(void)
                     xs[i] = xt[i];
                 }
                 lc3_mdct_forward(dt, sr, sr, xs, xd, y);
-                if (lc3_mdct_forward_fx_q4(dt, sr, xt, dq, yq)) {
+                if (lc3_mdct_forward_fx_q4(dt, sr, xt, 1, dq, yq)) {
                     printf("alloc fail\n");
                     return 1;
                 }

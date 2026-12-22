@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: lc3_attdet_run_fx() added at the end */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -82,6 +83,73 @@ bool lc3_attdet_run(enum lc3_dt dt, enum lc3_srate sr,
         attdet->en1 = e[i], attdet->an1 = a[i];
 
         if ((e[i] >> 3) > a[i] + (a[i] >> 4))
+            p_att = i + 1;
+    }
+
+    int att = attdet->p_att >= 1 + (nblk >> 1) || p_att > 0;
+    attdet->p_att = p_att;
+
+    return att;
+}
+
+/**
+ * Sum of n = 2 or 3 samples, halved for 2 and divided by 4 for 3. For 2 the
+ * middle one is the last one too, and is masked out
+ */
+__attribute__((always_inline))
+static inline int average_fx(int n, const int16_t *x, int stride)
+{
+    return (x[0] + (x[stride] & -(n & 1)) + x[(n - 1) * stride]) >> (n - 1);
+}
+
+/**
+ * Filtering and energy of a block of 40 averages of n samples (n = 2 or 3)
+ */
+__attribute__((always_inline))
+static inline int32_t block_energy_fx(int n, const int16_t **px, int stride, int *xn1, int *xn2)
+{
+    const int16_t *x = *px;
+    int x1 = *xn1, x2 = *xn2;
+    int32_t e = 0;
+
+    for (int j = 0; j < 40; j++, x += n * stride) {
+        int xn = average_fx(n, x, stride);
+        int xf = (3 * xn - 4 * x1 + x2) >> 3;
+        e += (xf * xf) >> 5;
+        x2 = x1, x1 = xn;
+    }
+
+    *px = x, *xn1 = x1, *xn2 = x2;
+    return e;
+}
+
+/**
+ * As lc3_attdet_run() on samples `stride` apart, for 7.5 and 10 ms frames up to
+ * 48 kHz. h: the 6 samples before x
+ */
+bool lc3_attdet_run_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    struct lc3_attdet_analysis *attdet, const int16_t *h, const int16_t *x, int stride)
+{
+    bool b48 = sr != LC3_SRATE_32K;
+    bool d7m5 = dt == LC3_DT_7M5;
+    int nbytes_min = d7m5 ? (b48 ? 75 : 61) : (b48 ? 100 : 81);
+
+    if (sr < LC3_SRATE_32K || nbytes < nbytes_min || (d7m5 && nbytes > 149))
+        return 0;
+
+    int nblk = 4 - d7m5;
+    int p_att = 0;
+
+    int n = b48 ? 3 : 2;
+    int xn2 = average_fx(n, h + 6 - 2*n, 1), xn1 = average_fx(n, h + 6 - n, 1);
+
+    for (int i = 0; i < nblk; i++) {
+        int32_t e = block_energy_fx(n, &x, stride, &xn1, &xn2);
+
+        int32_t a = LC3_MAX(attdet->an1 >> 2, attdet->en1);
+        attdet->en1 = e, attdet->an1 = a;
+
+        if ((e >> 3) > a + (a >> 4))
             p_att = i + 1;
     }
 

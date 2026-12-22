@@ -20,6 +20,7 @@
 #include "spec.h"
 #include "bits.h"
 #include "tables.h"
+#include "tables_fx.h"
 
 
 /* ----------------------------------------------------------------------------
@@ -1184,7 +1185,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
 {
     (void)nbytes;
     int n4 = lc3_ne(dt, sr) / 4;
-    int32_t e[LC3_MAX_NE / 4];
+    int32_t e[LC3_MAX_NE / 4], e_sum = 0;
     uint32_t x_max = 0;
 
     /* sum of the squares of each block of 4 in 32 bits: the block is shifted right by s until its largest value fits
@@ -1199,6 +1200,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
 
         a0 >>= s; a1 >>= s; a2 >>= s; a3 >>= s;
         e[i] = fx_db32_q16(a0*a0 + a1*a1 + a2*a2 + a3*a3) + s * 394566;
+        e_sum += e[i] >> 4;
     }
 
     int nbits = nbits_budget + nbits_off + 0.5f;
@@ -1208,27 +1210,48 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
     const int k_2u7 = 2.7f * 0x1p16f + 0.5f;
     const int k_1u4 = 1.4f * 0x1p16f + 0.5f;
 
-    /* every term added to v is positive, so a block loop can stop as soon as v exceeds the threshold */
     const int v_max = nbits * k_1u4;
 
-    for (int i = 128, j, j0 = n4-1, j1 ; i > 0; i >>= 1) {
-        int gn = (g_int - i) * k_20_28;
-        int v = 0;
+    /* The result is the smallest g_int in [-g_off, 255 - g_off] whose bit estimate v is within v_max (255 - g_off if
+     * there is none). v does not increase with the gain, so any search finds it. The estimate is close to a line of
+     * slope -k_20_28 per block (twice that for the loud ones): each step goes to where the line through the last
+     * point crosses v_max, first the line of all blocks. Bisection when that has not converged after a few steps.
+     * g_lo is above v_max (or below the range), g_int within; j0 is the last block that counts for gains above g_lo. */
+    int g_lo = -g_off - 1;
+    int g = (e_sum + n4 * (7 << 12) - (v_max >> 4)) / (n4 * (k_20_28 >> 4));
+
+    for (int it = 0, j0 = n4-1; g_int - g_lo > 1; it++) {
+
+        if (it >= 5)
+            g = g_lo + (g_int - g_lo) / 2;
+        else
+            g = LC3_CLIP(g, g_lo + 1, g_int - 1);
+
+        int gn = g * k_20_28;
+        int j, v = 0, slope = 0;
 
         for (j = j0; j >= 0 && e[j] < gn; j--);
 
-        for (j1 = j; j >= 0 && v <= v_max; j--) {
+        int j1 = j;
+        for ( ; j >= 0 && v < 1 << 30; j--) {
             int e_diff = e[j] - gn;
 
-            v += e_diff < 0 ? k_2u7 :
-                 e_diff < 43 << 16 ?   e_diff + ( 7 << 16)
-                                   : 2*e_diff - (36 << 16);
+            if (e_diff < 0)
+                v += k_2u7;
+            else if (e_diff < 43 << 16)
+                v += e_diff + ( 7 << 16), slope += k_20_28;
+            else
+                v += 2*e_diff - (36 << 16), slope += 2*k_20_28;
         }
 
-        if (v > v_max)
-            j0 = j1;
+        int d = v - v_max, up = d > 0;
+
+        if (up)
+            g_lo = g, j0 = j1;
         else
-            g_int = g_int - i;
+            g_int = g;
+
+        g += slope ? (d + (up ? slope - 1 : 0)) / slope : up ? 1 : -1;
     }
 
     *g_min = 255 - g_off;
@@ -1243,93 +1266,78 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
     return g_int;
 }
 
+/* one coefficient of quantize_nbits_fx(): returns the magnitude (Q4) and stores the signed value */
+__attribute__((always_inline))
+static inline uint32_t quantize1_fx(int32_t xi, uint32_t gm, int gs, bool wide, uint32_t hi_max, int32_t *q)
+{
+    int32_t s = xi >> 31;
+    uint32_t a = (uint32_t)((xi ^ s) - s);
+    uint32_t hi = fx_mulhu(a, gm);
+    uint32_t v = wide ? hi >> gs : hi >= hi_max ? 0x3fffffff : hi << (32 - gs) | a * gm >> gs;
+
+    *q = ((int32_t)v ^ s) - s;
+    return v;
+}
+
 /**
- * Quantization, integer: q = x * 10^(-g/28), both Q4. n = count of significants.
+ * Quantization and bit consumption (see quantize and compute_nbits), integer, in one pass over the spectrum.
  *
- * q = (|x| * gm) >> gs, with the product on 64 bits, limited to 0x3fffffff. gs is 0 or more for the table range.
- * For gs >= 32 the product is mulhu(|x|, gm) >> (gs - 32), below 2^29 (|x| < 2^31, gm < 2^30). Else, with the
- * product hi:lo, the result is hi << (32 - gs) | lo >> gs as long as hi < 2^(gs - 2); above, it is limited. That needs
- * 2 <= gs <= 31: for 0 and 1, gm and gs are both scaled up by 2 (gm < 2^30, so gm << 2 still fits 32 bits).
- * n is the count up to and including the last pair holding a value >= 10 (0 if there is none).
+ * Quantization: q = x * 10^(-g/28), both Q4, for the whole spectrum. q = (|x| * gm) >> gs, with the product on 64
+ * bits, limited to 0x3fffffff. gs is 0 or more for the table range. For gs >= 32 the product is
+ * mulhu(|x|, gm) >> (gs - 32), below 2^29 (|x| < 2^31, gm < 2^30). Else, with the product hi:lo, the result is
+ * hi << (32 - gs) | lo >> gs as long as hi < 2^(gs - 2); above, it is limited. That needs 2 <= gs <= 31: for 0 and 1,
+ * gm and gs are both scaled up by 2 (gm < 2^30, so gm << 2 still fits 32 bits).
+ *
+ * Bit consumption: a pair is significant when it holds a value >= 10. The pairs of zeros after the last significant
+ * pair are walked too: they change neither the end of the range in budget nor the LSB counts, and the bits of the
+ * whole spectrum are taken after its last significant pair.
+ *
+ * n               Return the count of coefficients up to the last significant pair in budget (0 if there is none)
+ * nbits_budget    Budget of the arithmetic coder
+ * p_lsb_mode      Return True when LSB's are not AC coded
+ * return          The bits of the whole spectrum including the LSB bits, whatever the budget
  */
-static void quantize_fx(enum lc3_dt dt, enum lc3_srate sr, int g_int,
-    const int32_t *x, int32_t *q, int *n)
+static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int g_int,
+    const int32_t *x, int32_t *q, int *n, int nbits_budget, bool *p_lsb_mode)
 {
     uint32_t gm = fx_gm[g_int - FX_G_MIN];
     int gs = fx_gs[g_int - FX_G_MIN];
-    int ne = lc3_ne(dt, sr);
-    int last = -1;
+    bool wide = gs >= 32;
+    uint32_t hi_max = 0;
 
-    if (gs >= 32) {
+    if (wide)
         gs -= 32;
-
-        for (int i = 0; i < ne; i++) {
-            int32_t s = x[i] >> 31;
-            uint32_t a = (uint32_t)((x[i] ^ s) - s);
-            uint32_t v = fx_mulhu(a, gm) >> gs;
-
-            q[i] = ((int32_t)v ^ s) - s;
-            last = v >= 10 ? i : last;
-        }
-    } else {
+    else {
         if (gs < 2) {
             gm <<= 2;
             gs += 2;
         }
-
-        const uint32_t hi_max = 1u << (gs - 2);
-
-        for (int i = 0; i < ne; i++) {
-            int32_t s = x[i] >> 31;
-            uint32_t a = (uint32_t)((x[i] ^ s) - s);
-            uint32_t hi = fx_mulhu(a, gm);
-            uint32_t v = hi >= hi_max ? 0x3fffffff : hi << (32 - gs) | a * gm >> gs;
-
-            q[i] = ((int32_t)v ^ s) - s;
-            last = v >= 10 ? i : last;
-        }
+        hi_max = 1u << (gs - 2);
     }
 
-    *n = ((last >> 1) + 1) << 1;
-}
-
-/**
- * Bit consumption of the quantized spectrum (see compute_nbits), integer.
- * nbits_budget    Truncate to stay in budget, when not zero
- * all             Count the whole spectrum for the return value: x[0 .. *n) is then walked to its end, whatever the
- *                 budget, and *n / *p_lsb_mode are set as a second call without the flag would set them. The last
- *                 pair of x[0 .. *n) must be significant (quantize_fx() guarantees it).
- * return          With all: the bits of the whole spectrum including the LSB bits (without any budget)
- */
-static int compute_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
-    const int32_t *x, int *n, int nbits_budget, bool *p_lsb_mode, bool all)
-{
     bool lsb_mode, high_rate = resolve_modes(sr, nbytes, &lsb_mode);
     int ne = lc3_ne(dt, sr);
 
-    int nbits = 0, nbits_lsb = 0;
+    int nbits = 0, nbits_lsb = 0, nbits_sig = 0;
     uint8_t state = 0;
 
     int nbits_end = 0;
     int n_end = 0;
-    int nbits_lsb_end = -1;     /* nbits_lsb after the pair that first exceeds the budget */
+    int nbits_lsb_end = -1;
+    int i = 0;
 
-    nbits_budget = nbits_budget ? nbits_budget * 2048 : INT_MAX;
+    nbits_budget *= 2048;
 
-    const int limit = all ? INT_MAX : nbits_budget;
+    for (int h = 0; h < 2; h++) {
+        const uint8_t *index = lc3_spectrum_index_fx[high_rate][h];
 
-    for (int i = 0, h = 0; h < 2; h++) {
-        const uint8_t (*lut_coeff)[4] = lc3_spectrum_lookup[high_rate][h];
+        for ( ; i < LC3_MIN(ne, (ne + 2) >> (1 - h)); i += 2) {
 
-        for ( ; i < LC3_MIN(*n, (ne + 2) >> (1 - h))
-                && nbits <= limit; i += 2) {
+            uint32_t a = (quantize1_fx(x[i+0], gm, gs, wide, hi_max, q + i+0) + 6) >> 4;
+            uint32_t b = (quantize1_fx(x[i+1], gm, gs, wide, hi_max, q + i+1) + 6) >> 4;
 
-            uint32_t a = (uint32_t)(fx_abs(x[i+0]) + 6) >> 4;
-            uint32_t b = (uint32_t)(fx_abs(x[i+1]) + 6) >> 4;
+            const uint8_t *lut = lc3_spectrum_rows_fx[index[state]];
 
-            const uint8_t *lut = lut_coeff[state];
-
-            /* both zero: no sign bits, no escape, no count of LSB bits, and no new end of the significant range */
             if (!(a | b)) {
                 nbits += lc3_spectrum_bits[lut[0]][0];
                 state = (state << 4) + 1;
@@ -1363,13 +1371,11 @@ static int compute_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
             }
 
             nbits += lc3_spectrum_bits[lut[k]][a + 4*b];
+            nbits_sig = nbits;
 
-            /* The cost of a pair is never negative: once the budget is exceeded, it stays exceeded */
             if (nbits <= nbits_budget) {
-                if (s) {
-                    n_end = i + 2;
-                    nbits_end = nbits;
-                }
+                n_end = i + 2;
+                nbits_end = nbits;
             } else if (nbits_lsb_end < 0) {
                 nbits_lsb_end = nbits_lsb;
             }
@@ -1383,18 +1389,10 @@ static int compute_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 
     *n = n_end;
 
-    if (p_lsb_mode)
-        *p_lsb_mode = lsb_mode &&
-            nbits_end + nbits_lsb_end * 2048 > nbits_budget;
+    *p_lsb_mode = lsb_mode &&
+        nbits_end + nbits_lsb_end * 2048 > nbits_budget;
 
-    /* The bits of the whole spectrum end with its last significant pair, at nbits */
-    if (all)
-        nbits_end = nbits;
-
-    if (all || nbits_budget >= INT_MAX)
-        nbits_end += (all ? nbits_lsb : nbits_lsb_end) * 2048;
-
-    return (nbits_end + 2047) / 2048;
+    return (nbits_sig + nbits_lsb * 2048 + 2047) / 2048;
 }
 
 static void put_quantized_fx(lc3_bits_t *bits,
@@ -1410,17 +1408,17 @@ static void put_quantized_fx(lc3_bits_t *bits,
     uint8_t state = 0;
 
     for (int i = 0, h = 0; h < 2; h++) {
-        const uint8_t (*lut_coeff)[4] = lc3_spectrum_lookup[high_rate][h];
+        const uint8_t *index = lc3_spectrum_index_fx[high_rate][h];
 
         for ( ; i < LC3_MIN(nq, (ne + 2) >> (1 - h)); i += 2) {
 
             uint32_t a = (uint32_t)(fx_abs(x[i+0]) + 6) >> 4;
             uint32_t b = (uint32_t)(fx_abs(x[i+1]) + 6) >> 4;
 
-            const uint8_t *lut = lut_coeff[state];
+            const uint8_t *lut = lc3_spectrum_rows_fx[index[state]];
 
             if (!(a | b)) {
-                lc3_wloc_put_symbol0(bits, &w, lc3_spectrum_models + lut[0]);
+                lc3_wloc_put_symbol0(bits, &w, lc3_spectrum_lows_fx[lut[0]]);
                 state = (state << 4) + 1;
                 continue;
             }
@@ -1432,13 +1430,13 @@ static void put_quantized_fx(lc3_bits_t *bits,
 
                 if (lsb_mode)
                     lc3_wloc_put_symbol(bits, &w,
-                        lc3_spectrum_models + lut[k++], 16);
+                        lc3_spectrum_lows_fx[lut[k++]], 16);
 
                 for (m >>= lsb_mode; m; m >>= 1, k++) {
                     lc3_wloc_put_bits(bits, &w, (a >> k) & 1, 1);
                     lc3_wloc_put_bits(bits, &w, (b >> k) & 1, 1);
                     lc3_wloc_put_symbol(bits, &w,
-                        lc3_spectrum_models + lut[LC3_MIN(k, 3)], 16);
+                        lc3_spectrum_lows_fx[lut[LC3_MIN(k, 3)]], 16);
                 }
 
                 a >>= lsb_mode;
@@ -1455,7 +1453,7 @@ static void put_quantized_fx(lc3_bits_t *bits,
             b >>= shr;
 
             lc3_wloc_put_symbol(bits, &w,
-                lc3_spectrum_models + lut[k], a + 4*b);
+                lc3_spectrum_lows_fx[lut[k]], a + 4*b);
 
             state = (state << 4) + (k > 1 ? 12 + k : 1 + (a + b) * (k + 1));
         }
@@ -1578,10 +1576,8 @@ void lc3_spec_analyze_fx(
     int g_min, g_int = estimate_gain_fx(dt, sr,
         x, nbytes, nbits_budget, nbits_off, g_off, &reset_off, &g_min);
 
-    quantize_fx(dt, sr, g_int, x, q, &side->nq);
-
-    int nbits = compute_nbits_fx(dt, sr, nbytes,
-        q, &side->nq, nbits_budget, &side->lsb_mode, true);
+    int nbits = quantize_nbits_fx(dt, sr, nbytes, g_int,
+        x, q, &side->nq, nbits_budget, &side->lsb_mode);
 
     spec->nbits_off = reset_off ? 0 : nbits_off;
     spec->nbits_spare = reset_off ? 0 : nbits_budget - nbits;
@@ -1589,11 +1585,9 @@ void lc3_spec_analyze_fx(
     int g_adj = adjust_gain(dt, sr,
         g_off + g_int, nbits, nbits_budget, g_off + g_min);
 
-    if (g_adj) {
-        quantize_fx(dt, sr, g_int + g_adj, x, q, &side->nq);
-        compute_nbits_fx(dt, sr, nbytes,
-            q, &side->nq, nbits_budget, &side->lsb_mode, false);
-    }
+    if (g_adj)
+        quantize_nbits_fx(dt, sr, nbytes, g_int + g_adj,
+            x, q, &side->nq, nbits_budget, &side->lsb_mode);
 
     side->g_idx = g_int + g_adj + g_off;
 }
@@ -1736,9 +1730,8 @@ static inline int dfx_get_bit(lc3_bits_t *bits, struct dfx_reader *r)
  */
 __attribute__((always_inline))
 static inline unsigned dfx_get_symbol(
-    struct dfx_reader *r, const struct lc3_ac_model *model)
+    struct dfx_reader *r, const uint16_t *lows)
 {
-    const struct lc3_ac_symbol *symbols = model->s;
     unsigned range = (r->range >> 10) & 0xffff;
     unsigned low = r->low;
 
@@ -1747,21 +1740,24 @@ static inline unsigned dfx_get_symbol(
         low = 0;
 
     int s = 0;
+    unsigned end = range * lows[1];     /* symbol 0 is [0, end) in every model */
 
-    if (low >= range * symbols[1].low) {
+    if (low >= end) {
         s = 16;
-        if (low < range * symbols[s].low) {
+        if (low < range * lows[s]) {
             s >>= 1;
-            s -= low < range * symbols[s].low ? 4 : -4;
-            s -= low < range * symbols[s].low ? 2 : -2;
-            s -= low < range * symbols[s].low ? 1 : -1;
-            s -= low < range * symbols[s].low;
+            s -= low < range * lows[s] ? 4 : -4;
+            s -= low < range * lows[s] ? 2 : -2;
+            s -= low < range * lows[s] ? 1 : -1;
+            s -= low < range * lows[s];
         }
 
-        low -= range * symbols[s].low;
+        unsigned start = range * lows[s];
+        low -= start;
+        end = range * lows[s+1] - start;
     }
 
-    range *= symbols[s].range;
+    range = end;
 
     for ( ; range < 0x10000; range <<= 8)
         low = ((low << 8) | (r->p_fw < r->end ? *(r->p_fw++) : 0)) & 0xffffff;
@@ -1789,16 +1785,16 @@ static int get_quantized_dfx(lc3_bits_t *bits,
     dfx_load(bits, &r);
 
     for (int i = 0, h = 0; h < 2; h++) {
-        const uint8_t (*lut_coeff)[4] = lc3_spectrum_lookup[high_rate][h];
+        const uint8_t *index = lc3_spectrum_index_fx[high_rate][h];
 
         for ( ; i < LC3_MIN(nq, (ne + 2) >> (1 - h)); i += 2) {
 
-            const uint8_t *lut = lut_coeff[state];
+            const uint8_t *lut = lc3_spectrum_rows_fx[index[state]];
 
             int u = 0, v = 0;
             int k = 0, shl = 0;
 
-            unsigned s = dfx_get_symbol(&r, lc3_spectrum_models + lut[k]);
+            unsigned s = dfx_get_symbol(&r, lc3_spectrum_lows_fx[lut[k]]);
 
             if (s == 0) {
                 x[i+0] = x[i+1] = 0;
@@ -1807,7 +1803,7 @@ static int get_quantized_dfx(lc3_bits_t *bits,
             }
 
             if (lsb_mode && s >= 16) {
-                s = dfx_get_symbol(&r, lc3_spectrum_models + lut[++k]);
+                s = dfx_get_symbol(&r, lc3_spectrum_lows_fx[lut[++k]]);
                 shl++;
             }
 
@@ -1816,7 +1812,7 @@ static int get_quantized_dfx(lc3_bits_t *bits,
                 v |= dfx_get_bit(bits, &r) << shl;
 
                 k += (k < 3);
-                s  = dfx_get_symbol(&r, lc3_spectrum_models + lut[k]);
+                s  = dfx_get_symbol(&r, lc3_spectrum_lows_fx[lut[k]]);
             }
 
             if (s >= 16) {

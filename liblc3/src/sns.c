@@ -1521,7 +1521,8 @@ static void band_gains_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *scf_
     for (int i2 = n4; i2 < n4+n2; i2++)
         scf[i2] = (scf[2*(n4+i2)] + scf[2*(n4+i2)+1] + 1) >> 1;
 
-    memmove(scf + n4 + n2, scf + 4*n4 + 2*n2, (nb - n4 - n2) * sizeof(*scf));
+    if (n4 + n2)
+        memmove(scf + n4 + n2, scf + 4*n4 + 2*n2, (nb - n4 - n2) * sizeof(*scf));
 
     /* --- Gains ---
      * t = 20 - scf in Q19: integer part n, 6 bits of segment and 13 bits of fraction;
@@ -1734,7 +1735,8 @@ void lc3_sns_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
     for (int i2 = n4; i2 < n4+n2; i2++)
         scf[i2] = (scf[2*(n4+i2)] + scf[2*(n4+i2)+1] + 1) >> 1;
 
-    memmove(scf + n4 + n2, scf + 4*n4 + 2*n2, (nb - n4 - n2) * sizeof(*scf));
+    if (n4 + n2)
+        memmove(scf + n4 + n2, scf + 4*n4 + 2*n2, (nb - n4 - n2) * sizeof(*scf));
 
     /* --- Gains: t = scf + g_log2 in Q19, integer part n,
      *     6 bits of segment and 13 bits of fraction --- */
