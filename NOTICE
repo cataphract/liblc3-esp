@@ -25,7 +25,7 @@ Added files, Copyright 2026 cataphract, Apache-2.0:
   CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_dec.lf.in, include/lc3_fast.h, test/, test_apps/,
   docs/
 
-Audio excerpts in test/perceptual/excerpts/ (test material only, not part of the library; not covered by the
+Audio excerpts in test/perceptual/excerpts/ and test/bench_data/ (test material only, not part of the library; not covered by the
 Apache-2.0 licence of the code).
 
 Fourteen excerpts of the EBU SQAM (Sound Quality Assessment Material, EBU Tech 3253), (c) EBU, published by the EBU
@@ -62,3 +62,9 @@ on Wikimedia Commons, file "Gustav Holst - the planets, op. 32 - i. Mars, the br
 
 Changes made: resampled from 44.1 to 48 kHz (ffmpeg soxr, 28 bits of precision), 16-bit stereo, lossless FLAC, tags
 removed.
+
+test/bench_data/ holds parts of three of these excerpts: music_* and *_music.lc3 from km_werq.flac, speech_* and
+*_speech.lc3 from sqam50_male_speech.flac, d48s_cast.lc3 from sqam27_castanets.flac.
+
+Changes made: 2 to 4 seconds of each, resampled and mixed to mono where the name says so, stored as raw 16-bit PCM
+(.s16) or encoded with LC3 (.lc3).

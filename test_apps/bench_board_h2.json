@@ -1,0 +1,34 @@
+{
+ "enc48s_music": {
+  "mean cycles": 321047,
+  "hash": "f78ccca0013ec959"
+ },
+ "enc48s_speech": {
+  "mean cycles": 321004,
+  "hash": "18227d429adbe049"
+ },
+ "enc48s_75_music": {
+  "mean cycles": 259465,
+  "hash": "f8106f486c038abb"
+ },
+ "enc16m_speech": {
+  "mean cycles": 76902,
+  "hash": "5f06a8ec0fcc1f95"
+ },
+ "dec48s_music": {
+  "mean cycles": 216935,
+  "hash": "b91b145df2424549"
+ },
+ "dec48s_speech": {
+  "mean cycles": 310696,
+  "hash": "e2e2f4844a82faa0"
+ },
+ "dec48s_75_music": {
+  "mean cycles": 178461,
+  "hash": "4f19c2295154aaff"
+ },
+ "dec16m_speech": {
+  "mean cycles": 56868,
+  "hash": "213ebfde7d98ac87"
+ }
+}

@@ -1,0 +1,138 @@
+{
+ "dec16m_75_speech": {
+  "mean instructions": 37288,
+  "worst instructions": 55570,
+  "state": 2972,
+  "tables": 2340,
+  "stack": 3132,
+  "hash": "fd304ceb9692bcee"
+ },
+ "dec16m_speech": {
+  "mean instructions": 45084,
+  "worst instructions": 68027,
+  "state": 3164,
+  "tables": 2948,
+  "stack": 3132,
+  "hash": "213ebfde7d98ac87"
+ },
+ "dec24m_speech": {
+  "mean instructions": 65556,
+  "worst instructions": 103072,
+  "state": 4644,
+  "tables": 4376,
+  "stack": 3132,
+  "hash": "2eb6ff126846398b"
+ },
+ "dec32m_music": {
+  "mean instructions": 68587,
+  "worst instructions": 138807,
+  "state": 6124,
+  "tables": 5796,
+  "stack": 3132,
+  "hash": "2ac50258556d3ee4"
+ },
+ "dec48s_75_music": {
+  "mean instructions": 145304,
+  "worst instructions": 200373,
+  "state": 8508,
+  "tables": 6812,
+  "stack": 3132,
+  "hash": "4f19c2295154aaff"
+ },
+ "dec48s_cast": {
+  "mean instructions": 182186,
+  "worst instructions": 257697,
+  "state": 9084,
+  "tables": 8636,
+  "stack": 3132,
+  "hash": "5b136b483e1ef945"
+ },
+ "dec48s_music": {
+  "mean instructions": 180431,
+  "worst instructions": 251101,
+  "state": 9084,
+  "tables": 8636,
+  "stack": 3132,
+  "hash": "b91b145df2424549"
+ },
+ "dec48s_speech": {
+  "mean instructions": 254421,
+  "worst instructions": 430526,
+  "state": 9084,
+  "tables": 8636,
+  "stack": 3132,
+  "hash": "e2e2f4844a82faa0"
+ },
+ "dec8m_speech": {
+  "mean instructions": 29868,
+  "worst instructions": 41681,
+  "state": 1684,
+  "tables": 1528,
+  "stack": 3132,
+  "hash": "3b3b1b15511f506e"
+ },
+ "enc16m_75_speech": {
+  "mean instructions": 55647,
+  "worst instructions": 59853,
+  "state": 240,
+  "tables": 1484,
+  "stack": 2940,
+  "hash": "e48fe3226d5536db"
+ },
+ "enc16m_speech": {
+  "mean instructions": 65283,
+  "worst instructions": 70263,
+  "state": 256,
+  "tables": 1900,
+  "stack": 2940,
+  "hash": "5f06a8ec0fcc1f95"
+ },
+ "enc24m_speech": {
+  "mean instructions": 85252,
+  "worst instructions": 93058,
+  "state": 356,
+  "tables": 2808,
+  "stack": 2940,
+  "hash": "01e5b2e3214ae7ce"
+ },
+ "enc32m_music": {
+  "mean instructions": 101291,
+  "worst instructions": 112431,
+  "state": 456,
+  "tables": 3708,
+  "stack": 2940,
+  "hash": "a6d206a794e21de6"
+ },
+ "enc48s_75_music": {
+  "mean instructions": 219150,
+  "worst instructions": 239417,
+  "state": 608,
+  "tables": 4260,
+  "stack": 2940,
+  "hash": "f8106f486c038abb"
+ },
+ "enc48s_music": {
+  "mean instructions": 272080,
+  "worst instructions": 296466,
+  "state": 656,
+  "tables": 5508,
+  "stack": 2940,
+  "hash": "f78ccca0013ec959"
+ },
+ "enc48s_speech": {
+  "mean instructions": 271902,
+  "worst instructions": 297629,
+  "state": 656,
+  "tables": 5508,
+  "stack": 2940,
+  "hash": "18227d429adbe049"
+ },
+ "enc8m_speech": {
+  "mean instructions": 48063,
+  "worst instructions": 52210,
+  "state": 156,
+  "tables": 1000,
+  "stack": 2940,
+  "hash": "784b2cdb11611722"
+ }
+}

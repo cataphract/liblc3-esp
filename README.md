@@ -68,6 +68,11 @@ Decoder (decoding the reference encoder's streams to 16-bit PCM):
 Details and measurement methods: [docs/fast-encoder.md](docs/fast-encoder.md),
 [docs/fast-decoder.md](docs/fast-decoder.md).
 
+## Benchmarks
+
+CI fails when the fast encoder or decoder needs over 2 % more instructions, RAM or code in internal RAM, or over 5 %
+more flash, than the committed baselines: [docs/benchmarks.md](docs/benchmarks.md).
+
 ## Quality evaluation
 
 `test/perceptual/` scores the fast encoder and decoder against the reference ones with PEAQ (GstPEAQ), ViSQOL, the

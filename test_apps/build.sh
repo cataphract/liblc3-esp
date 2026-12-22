@@ -4,6 +4,9 @@
 # CONFIG_LC3_DECODER_HOT_IN_IRAM) for the ESP32-C6 (never flashes them) and checks in the symbol table that the
 # per-frame encoder code and tables are in internal RAM (0x4080xxxx to 0x4087xxxx), and the per-frame fast decoder
 # code only with its option: the regression test for linker.lf.in and linker_dec.lf.in.
+# Then builds test_apps/h2_bench for the ESP32-H2 (default and with CONFIG_LC3_DECODER_HOT_IN_IRAM) and fails if the
+# library's code in internal RAM or static RAM is more than 2 %, or its flash more than 5 %, above sizes_baseline.json,
+# in these builds or in c6_encode. "--update" writes the measured sizes to that file.
 # Needs an ESP-IDF 5.5.6 environment (idf.py in PATH, IDF_PATH set). Run from anywhere:  sh test_apps/build.sh
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -44,4 +47,18 @@ for sym in lc3_spec_decode_fx lc3_mdct_inverse_fx lc3_ltpf_synthesize_fx; do
     fi
 done
 [ $fail -eq 0 ] || exit 1
+
+HAPP="$HERE/h2_bench"
+HBUILD="${BUILD_DIR:+$BUILD_DIR/h2_bench}"
+HBUILD="${HBUILD:-$HAPP/build}"
+rm -f "$HBUILD/sdkconfig" "$HBUILD-iram/sdkconfig"
+idf.py -C "$HAPP" -B "$HBUILD" -D SDKCONFIG="$HBUILD/sdkconfig" set-target esp32h2
+idf.py -C "$HAPP" -B "$HBUILD" -D SDKCONFIG="$HBUILD/sdkconfig" build
+idf.py -C "$HAPP" -B "$HBUILD-iram" -D SDKCONFIG="$HBUILD-iram/sdkconfig" \
+    -D SDKCONFIG_DEFAULTS="$HAPP/sdkconfig.defaults;$HAPP/sdkconfig.iram" set-target esp32h2
+idf.py -C "$HAPP" -B "$HBUILD-iram" -D SDKCONFIG="$HBUILD-iram/sdkconfig" \
+    -D SDKCONFIG_DEFAULTS="$HAPP/sdkconfig.defaults;$HAPP/sdkconfig.iram" build
+python "$HERE/sizes.py" c6_encode="$BUILD/c6_encode.map" h2_bench="$HBUILD/h2_bench.map" \
+    h2_bench_iram="$HBUILD-iram/h2_bench.map" > "$BUILD/sizes.json"
+python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline.json" "$BUILD/sizes.json" "$@"
 echo "RESULT: PASS"
