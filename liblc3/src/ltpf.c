@@ -1063,7 +1063,12 @@ static inline int32_t ltpf_mulh(int32_t a, int32_t b)
 
 /**
  * Synthesis filter template, as synthesize_template(), samples in Q10,
- * coefficients in Q31, the fading gain in Q30
+ * coefficients in Q31, the fading gain in Q30.
+ * Direct form: output i is the sum of mulh(y[i-m] << 1, -c[w-1-m]) and
+ * mulh(x[i-m] << 1, c[2w-1-m]) over the last w samples. The last numerator
+ * tap c[w] is always 0 and is skipped. The samples are shifted into history
+ * buffers, a block of w at a time, the lagged input being read ahead of
+ * its use (the lag is larger than w and the lagged samples are final).
  */
 static inline void synthesize_fx_template(
     const int32_t *xh, int nh, int lag,
@@ -1072,48 +1077,60 @@ static inline void synthesize_fx_template(
 {
     int32_t g = fade <= 0 ? 1 << 30 : 0;
     int32_t g_incr = fade ? ((fade > 0 ? 1 : -1) * ((1 << 30) + n/2) / n) : 0;
-    int32_t u[MAX_FILTER_WIDTH];
-
-    /* --- Load previous samples --- */
+    int32_t yb[2*MAX_FILTER_WIDTH], xb[2*MAX_FILTER_WIDTH];
 
     lag += (w >> 1);
 
     const int32_t *y = x - xh < lag ? x + (nh - lag) : x - lag;
     const int32_t *y_end = xh + nh - 1;
 
+    /* --- Load previous samples --- */
+
     for (int j = 0; j < w-1; j++) {
-
-        u[j] = 0;
-
-        int32_t yi = *y << 1, xi = *(x0++) << 1;
+        yb[j] = *y << 1;
+        xb[j] = x0[j] << 1;
         y = y < y_end ? y + 1 : xh;
-
-        for (int k = 0; k <= j; k++)
-            u[j-k] -= ltpf_mulh(yi, c[k]);
-
-        for (int k = 0; k <= j; k++)
-            u[j-k] += ltpf_mulh(xi, c[w+k]);
     }
-
-    u[w-1] = 0;
 
     /* --- Process by filter length --- */
 
-    for (int i = 0; i < n; i += w)
+    for (int i = 0; i < n; i += w) {
+
+        int a = y_end - y + 1;
+        a = a < w ? a : w;
+
+        for (int j = 0; j < a; j++)
+            yb[w-1+j] = y[j] << 1;
+        for (int j = a; j < w; j++)
+            yb[w-1+j] = xh[j-a] << 1;
+        y = a < w ? xh + (w-a) : (y + w > y_end ? xh : y + w);
+
+        for (int j = 0; j < w; j++)
+            xb[w-1+j] = x[j] << 1;
+
         for (int j = 0; j < w; j++, g += g_incr) {
 
-            int32_t yi = *y << 1, xi = *x;
-            y = y < y_end ? y + 1 : xh;
+            int32_t u = 0;
 
-            for (int k = 0; k < w; k++)
-                u[(j+(w-1)-k)%w] -= ltpf_mulh(yi, c[k]);
+#pragma GCC unroll 12
+            for (int m = 0; m < w; m++)
+                u -= ltpf_mulh(yb[w-1+j-m], c[w-1-m]);
 
-            for (int k = 0; k < w; k++)
-                u[(j+(w-1)-k)%w] += ltpf_mulh(xi << 1, c[w+k]);
+#pragma GCC unroll 12
+            for (int m = 0; m < w-1; m++)
+                u += ltpf_mulh(xb[w-1+j-m], c[2*w-1-m]);
 
-            *(x++) = fade ? xi - ltpf_mulh(u[j] << 2, g) : xi - u[j];
-            u[j] = 0;
+            int32_t xi = x[j];
+            x[j] = fade ? xi - ltpf_mulh(u << 2, g) : xi - u;
         }
+
+        x += w;
+
+        for (int j = 0; j < w-1; j++) {
+            yb[j] = yb[w+j];
+            xb[j] = xb[w+j];
+        }
+    }
 }
 
 static void synthesize_fx_4(const int32_t *xh, int nh, int lag,
