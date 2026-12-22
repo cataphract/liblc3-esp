@@ -31,11 +31,18 @@ static inline int32_t mac2_q31(int32_t a, int32_t wa, int32_t b, int32_t wb)
     return (int32_t)((uint32_t)(mulh(a, wa) + mulh(b, wb)) << 1);
 }
 
+/* unshifted sum of two mulh, in unsigned arithmetic: sums of several of these are shifted left by 1 once, which equals
+ * the sum of the individually shifted terms modulo 2^32 */
+static inline uint32_t mh2(int32_t a, int32_t wa, int32_t b, int32_t wb)
+{
+    return (uint32_t)mulh(a, wa) + (uint32_t)mulh(b, wb);
+}
+
 struct fx_tab {
     int ns, nd, n4, nb3, nb2;
     int16_t *win;                 /* ns + nd, Q14 */
     int32_t *rot;                 /* n4 complex, Q31 (re, im interleaved) */
-    int32_t *bf3[2];              /* [3 * n3 * 2 complex] Q31 */
+    int32_t *bf3[2];              /* [n3 * 2 complex] Q31: the twiddles of x1 and x2 */
     int n3[2];
     int32_t *bf2[5];              /* [n2 complex] Q31 */
     int n2[5];
@@ -86,11 +93,11 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
         const struct lc3_fft_bf3_twiddles *tw = lc3_fft_twiddles_bf3[i3];
         int n3 = tw->n3;
         t->n3[i3] = n3;
-        t->bf3[i3] = malloc(3 * n3 * 2 * 2 * sizeof(int32_t));
+        t->bf3[i3] = malloc(n3 * 2 * 2 * sizeof(int32_t));
         if (!t->bf3[i3])
             goto fail;
         const struct lc3_complex *c = (const struct lc3_complex *)tw->t;
-        for (int k = 0; k < 3 * n3 * 2; k++) {
+        for (int k = 0; k < n3 * 2; k++) {
             t->bf3[i3][2*k  ] = q31(c[k].re);
             t->bf3[i3][2*k+1] = q31(c[k].im);
         }
@@ -154,45 +161,53 @@ static inline void fft_5(const cx_t *x, cx_t *y, int n)
         int32_t s23r = x[2*n].re + x[3*n].re, s23i = x[2*n].im + x[3*n].im;
         int32_t d23r = x[2*n].re - x[3*n].re, d23i = x[2*n].im - x[3*n].im;
 
-        int32_t a1r = mac2_q31(s14r, COS1, s23r, COS2), a1i = mac2_q31(s14i, COS1, s23i, COS2);
-        int32_t a2r = mac2_q31(s14r, COS2, s23r, COS1), a2i = mac2_q31(s14i, COS2, s23i, COS1);
-        int32_t b1r = mac2_q31(d14i, SIN1, d23i, SIN2), b1i = mac2_q31(d14r, SIN1, d23r, SIN2);
-        int32_t b2r = mac2_q31(d14i, SIN2, -d23i, SIN1), b2i = mac2_q31(d14r, SIN2, -d23r, SIN1);
+        uint32_t a1r = mh2(s14r, COS1, s23r, COS2), a1i = mh2(s14i, COS1, s23i, COS2);
+        uint32_t a2r = mh2(s14r, COS2, s23r, COS1), a2i = mh2(s14i, COS2, s23i, COS1);
+        uint32_t b1r = mh2(d14i, SIN1, d23i, SIN2), b1i = mh2(d14r, SIN1, d23r, SIN2);
+        uint32_t b2r = mh2(d14i, SIN2, -d23i, SIN1), b2i = mh2(d14r, SIN2, -d23r, SIN1);
 
         y[0].re = x[0].re + s14r + s23r;
         y[0].im = x[0].im + s14i + s23i;
 
-        y[1].re = x[0].re + a1r - b1r;
-        y[1].im = x[0].im + a1i + b1i;
+        y[1].re = x[0].re + (int32_t)((a1r - b1r) << 1);
+        y[1].im = x[0].im + (int32_t)((a1i + b1i) << 1);
 
-        y[2].re = x[0].re + a2r - b2r;
-        y[2].im = x[0].im + a2i + b2i;
+        y[2].re = x[0].re + (int32_t)((a2r - b2r) << 1);
+        y[2].im = x[0].im + (int32_t)((a2i + b2i) << 1);
 
-        y[3].re = x[0].re + a2r + b2r;
-        y[3].im = x[0].im + a2i - b2i;
+        y[3].re = x[0].re + (int32_t)((a2r + b2r) << 1);
+        y[3].im = x[0].im + (int32_t)((a2i - b2i) << 1);
 
-        y[4].re = x[0].re + a1r + b1r;
-        y[4].im = x[0].im + a1i - b1i;
+        y[4].re = x[0].re + (int32_t)((a1r + b1r) << 1);
+        y[4].im = x[0].im + (int32_t)((a1i - b1i) << 1);
     }
 }
 
+/* radix 3: t1 = x1 * T1, t2 = x2 * T2 (twiddles of the stage), then the 3-point DFT of (x0, t1, t2) with
+ * W = exp(-2 pi i / 3): y0 = x0 + s, y1,2 = x0 - s / 2 -+ i sin60 (t1 - t2) for s = t1 + t2 */
 static inline void fft_bf3(int n3, const int32_t *tw, const cx_t *x, cx_t *y, int n)
 {
-    const int32_t *w0 = tw, *w1 = w0 + n3 * 4, *w2 = w1 + n3 * 4; /* each j: [2] complex = 4 int32 */
+    enum { SIN60 = 1859775393 };   /* Q31 */
     const cx_t *x0 = x, *x1 = x0 + n*n3, *x2 = x1 + n*n3;
     cx_t *y0 = y, *y1 = y0 + n3, *y2 = y1 + n3;
 
     for (int i = 0; i < n; i++, y0 += 3*n3, y1 += 3*n3, y2 += 3*n3)
         for (int j = 0; j < n3; j++, x0++, x1++, x2++) {
-            const int32_t *a = w0 + 4*j, *b = w1 + 4*j, *c = w2 + 4*j;
+            const int32_t *a = tw + 4*j;
             int32_t x1r = x1->re, x1i = x1->im, x2r = x2->re, x2i = x2->im;
 
-            y0[j].re = x0->re + mac2_q31(x1r, a[0], x2r, a[2]) - mac2_q31(x1i, a[1], x2i, a[3]);
-            y0[j].im = x0->im + mac2_q31(x1i, a[0], x2i, a[2]) + mac2_q31(x1r, a[1], x2r, a[3]);
-            y1[j].re = x0->re + mac2_q31(x1r, b[0], x2r, b[2]) - mac2_q31(x1i, b[1], x2i, b[3]);
-            y1[j].im = x0->im + mac2_q31(x1i, b[0], x2i, b[2]) + mac2_q31(x1r, b[1], x2r, b[3]);
-            y2[j].re = x0->re + mac2_q31(x1r, c[0], x2r, c[2]) - mac2_q31(x1i, c[1], x2i, c[3]);
-            y2[j].im = x0->im + mac2_q31(x1i, c[0], x2i, c[2]) + mac2_q31(x1r, c[1], x2r, c[3]);
+            int32_t t1r = (int32_t)(((uint32_t)mulh(x1r, a[0]) - (uint32_t)mulh(x1i, a[1])) << 1);
+            int32_t t1i = (int32_t)(((uint32_t)mulh(x1i, a[0]) + (uint32_t)mulh(x1r, a[1])) << 1);
+            int32_t t2r = (int32_t)(((uint32_t)mulh(x2r, a[2]) - (uint32_t)mulh(x2i, a[3])) << 1);
+            int32_t t2i = (int32_t)(((uint32_t)mulh(x2i, a[2]) + (uint32_t)mulh(x2r, a[3])) << 1);
+
+            int32_t sr = t1r + t2r, si = t1i + t2i;
+            int32_t mr = x0->re - ((sr + 1) >> 1), mi = x0->im - ((si + 1) >> 1);
+            int32_t dr = (int32_t)((uint32_t)mulh(t1r - t2r, SIN60) << 1), di = (int32_t)((uint32_t)mulh(t1i - t2i, SIN60) << 1);
+
+            y0[j].re = x0->re + sr;  y0[j].im = x0->im + si;
+            y1[j].re = mr + di;      y1[j].im = mi - dr;
+            y2[j].re = mr - di;      y2[j].im = mi + dr;
         }
 }
 
