@@ -16,8 +16,8 @@ import numpy as np
 from scipy import stats
 
 # metric key, label, True if higher is better
-METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("odg_basic", "basic ODG", True), ("mms_2f", "2f MMS", True),
-           ("snr", "SNR dB", True), ("segsnr", "segSNR dB", True), ("lsd", "LSD dB", False)]
+METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("snr", "SNR dB", True),
+           ("segsnr", "segSNR dB", True), ("lsd", "LSD dB", False)]
 
 # acceptance gate of a condition against the baseline
 GATE = {
@@ -88,7 +88,7 @@ def summarize(work, base, conds, gate=False, items=False):
         print()
 
     if items:
-        for key, lab, _ in METRICS[:2] + METRICS[4:5]:
+        for key, lab, _ in METRICS[:3]:
             print(f"Per item {lab}:\n")
             print("| item | " + " | ".join(c for c in [base] + conds) + " |")
             print("|---|" + "---|" * (1 + len(conds)))

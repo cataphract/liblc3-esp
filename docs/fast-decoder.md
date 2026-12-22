@@ -91,35 +91,17 @@ male speech items, 6 Creative Commons music tracks, 2 orchestral excerpts of Hol
 `test/perceptual/excerpts/`), encoded by the reference encoder: 48 kHz stereo at 120 bytes per channel, and 16 kHz mono at 40 bytes. Losses are seeded per frame
 (1 % and 5 % of the frames).
 
-| | 48 kHz stereo 120 B | 16 kHz mono 40 B |
-| --- | --- | --- |
-| SNR fast vs reference, 16-bit PCM, mean / worst item | 85.3 / 75.0 dB | 85.2 / 74.3 dB |
-| max sample deviation (LSB of 16 bits) | 6 (castanets), 1 to 3 on the other items | 1 |
-| the same with 1 % and 5 % lost | unchanged (85.3 / 75.0 dB, max 6) | unchanged (85.2 / 74.4 dB, max 1) |
-| spectrum after TNS and shaping (before the inverse MDCT) | 96.6 to 100.7 dB | 98.4 to 101.7 dB |
+| | 48 kHz stereo 120 B | -0.181 | -0.181 | 0.001 | 4.674 | 4.674 | 0.000 |
+| 48 kHz, 1 % lost | -0.228 | -0.228 | 0.003 | 4.666 | 4.666 | 0.000 |
+| 48 kHz, 5 % lost | -0.295 | -0.295 | 0.001 | 4.640 | 4.640 | 0.001 |
+| 16 kHz, 40 B | -1.573 | -1.572 | 0.015 | 4.635 | 4.635 | 0.000 |
+| 16 kHz, 1 % lost | -1.933 | -1.932 | 0.006 | 4.627 | 4.627 | 0.000 |
+| 16 kHz, 5 % lost | -2.051 | -2.050 | 0.023 | 4.598 | 4.598 | 0.001 |
 
-The worst SNRs are on quiet items (orchestra, organ, mars_quiet) where the deviation is one rounding step of the
-16-bit output; in 24-bit PCM the gate measures 96.6 to 99.8 dB.
-
-Perceptual scores against the original (PEAQ basic ODG from GstPEAQ, ViSQOL v3; 16 kHz scored by PEAQ after
-upsampling to 48 kHz and by ViSQOL in speech mode; means over the 22 items; method, tools and acceptance gate in
-[quality-eval.md](quality-eval.md)):
-
-| condition | ODG reference | ODG fast | largest item difference | ViSQOL reference | ViSQOL fast | largest item difference |
-| --- | --- | --- | --- | --- | --- | --- |
-| 48 kHz stereo 120 B | -0.222 | -0.222 | 0.002 | 4.674 | 4.674 | 0.000 |
-| 48 kHz, 1 % lost | -0.740 | -0.741 | 0.012 | 4.666 | 4.666 | 0.000 |
-| 48 kHz, 5 % lost | -1.492 | -1.493 | 0.035 | 4.640 | 4.640 | 0.001 |
-| 16 kHz mono 40 B | -2.359 | -2.357 | 0.013 | 4.262 | 4.262 | 0.001 |
-| 16 kHz, 1 % lost | -2.665 | -2.663 | 0.013 | 4.198 | 4.198 | 0.001 |
-| 16 kHz, 5 % lost | -3.223 | -3.222 | 0.011 | 4.063 | 4.063 | 0.001 |
-
-The 48 kHz rows are those of `test/perceptual/run.sh` (the lost frames are the pseudo-random set of
-`test/perceptual/codec.c`, the same for both decoders); the 16 kHz rows were measured with another tool and another set
-of lost frames, so the loss rows of the two groups are not comparable with each other.
-
-Speech items at 16 kHz: female speech ODG -2.701 / -2.700, ViSQOL 4.583 / 4.583; male speech -2.752 / -2.753,
-4.547 / 4.546 (reference / fast).
+All rows are those of `sh test/perceptual/run.sh test/perceptual/config-full.json`; the 16 kHz items are stereo, coded as
+two mono channels. The lost frames are the pseudo-random set of `test/perceptual/codec.c`, the same for both decoders.
+The rows compare the two decoders. They do not rank the loss rates: PEAQ advanced scores the two speech items at 16 kHz
+better with 5 % of the frames lost than with none.
 
 Per-optimization quality: the exact stages add no error; the others were measured together. The spectrum before the
 inverse MDCT (after TNS, SNS and shaping) is at 96.6 to 101.7 dB from the reference one, and the PCM in 24 bits at 97

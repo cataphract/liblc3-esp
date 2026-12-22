@@ -3,8 +3,8 @@ decodes every item under every condition, scores the decoded output, prints the 
 
     python3 run_eval.py [-w WORK] [--octets N] [--frame-us N] [CONFIG.json]
 
-Without CONFIG.json the conditions of config.json (next to this script) run; --octets and --frame-us then override
-their stream size and frame duration. WORK (default ./work) holds builds, decoded audio and results; results already on
+Without CONFIG.json the conditions of config.json (next to this script) run. --octets and --frame-us run only the
+conditions judged against the main "baseline", with that stream size and frame duration. WORK (default ./work) holds builds, decoded audio and results; results already on
 disk are kept, so a rerun only does what is missing (delete WORK/results/COND to redo a condition). Without "corpus" in
 the config the committed excerpts are expanded into WORK/corpus. The tools are found as "peaq", "visqol" and
 $VISQOL_MODEL (and $GST_PLUGIN_PATH_1_0 for the plugin) unless the config says otherwise, which is how the docker image
@@ -13,24 +13,27 @@ of test/perceptual/docker/quality-tools has them (test/perceptual/run.sh runs th
 CONFIG.json:
   {"work": dir for builds, decoded audio and results (default: -w),
    "corpus": dir of prep_corpus.py output (default: WORK/corpus, the expanded excerpts),
-   "peaq": GstPEAQ "peaq" binary (built to print its MOVs), "peaq_plugin_dir": dir of libgstpeaq.so (optional),
+   "peaq": GstPEAQ "peaq" binary, "peaq_plugin_dir": dir of libgstpeaq.so (optional),
    "visqol": ViSQOL binary, "visqol_model": its libsvm model file (audio mode),
-   "baseline": condition name the paired comparisons and "vs baseline" SNR are taken against,
+   "baseline": condition name the paired comparisons and "vs baseline" SNR are taken against, unless a condition
+               names its own,
    "conditions": [{"name": ..., "tree": liblc3-esp checkout (default: the checkout holding this script),
                    "encode": lc3_fast_encode, 0 or 1 (default 1), "decode": lc3_fast_decode, 0 or 1 (default 1),
                    "octets": 120, "frame_us": 10000, "dither": 0, "loss": 0,
+                   "rate": 48000, "baseline": name of a condition (default: the main one),
                    "cflags": ["-DNAME=VALUE", ...]}, ...]}
 
 The reference paths (encode or decode 0) are always compiled in (-DLC3_REFERENCE_PATHS=1). Every condition encodes
 both channels of the item with two mono encoders and decodes with the decoder of its own setting (codec.c); "loss" is
-the percentage of lost frames (concealed by the decoder). Typical conditions: the reference (encode 0, decode 0),
+the percentage of lost frames (concealed by the decoder). "rate" is the sampling rate of the codec: below 48000 the
+item is resampled to it, and the output back to 48 kHz; the output is then compared with the item after the same two
+conversions, so that the scores judge the codec and not the lost bandwidth. Typical conditions: the reference (encode 0, decode 0),
 the fast encoder judged through the reference decoder (encode 1, decode 0), the fast decoder on the reference
 encoder's streams (encode 0, decode 1) and both fast (encode 1, decode 1).
 
 Per item and condition it writes WORK/results/COND/ITEM.json with: SNR, segSNR, LSD (the definitions of
 test/quality.c, per channel, averaged over L and R), SNR against the baseline's decoded output, the ODG of
-PEAQ advanced ("odg") and of PEAQ basic ("odg_basic") with the MOVs of the latter, the 2f-model MMS computed from those
-MOVs, and the ViSQOL v3 audio-mode MOS-LQO.
+PEAQ advanced ("odg") and the ViSQOL v3 audio-mode MOS-LQO.
 """
 import concurrent.futures
 import json
@@ -65,7 +68,10 @@ def main():
             continue
         args = args[2:]
     cfg = json.load(open(cfg_path))
+    if octets or frame_us:
+        cfg["conditions"] = [c for c in cfg["conditions"] if c.get("baseline", cfg["baseline"]) == cfg["baseline"]]
     for c in cfg["conditions"]:
+        c.setdefault("baseline", cfg["baseline"])
         if octets:
             c["octets"] = octets
         if frame_us:
@@ -82,8 +88,13 @@ def main():
                                               if os.path.isdir(cfg["corpus"]) else []):
             prep_corpus.expand(excerpts, cfg["corpus"])
     run(cfg)
-    conds = [c["name"] for c in cfg["conditions"] if c["name"] != cfg["baseline"]]
-    sys.exit(0 if summarize.summarize(cfg["work"], cfg["baseline"], conds, gate=True) else 1)
+    passed = True
+    for base in dict.fromkeys(c["baseline"] for c in cfg["conditions"]):
+        conds = [c["name"] for c in cfg["conditions"] if c["baseline"] == base and c["name"] != base]
+        if conds:
+            passed = summarize.summarize(cfg["work"], base, conds, gate=True) and passed
+    print(f"PERCEPTUAL GATE: {'PASS' if passed else 'FAIL'}")
+    sys.exit(0 if passed else 1)
 
 
 def run(cfg):
@@ -99,12 +110,31 @@ def run(cfg):
         for item in items:
             jobs.append((cfg, cond, item, binaries[(cond["tree"], tuple(cond.get("cflags", [])))]))
     # decode the baseline first: the other conditions compare against its output
-    base = [j for j in jobs if j[1]["name"] == cfg["baseline"]]
-    rest = [j for j in jobs if j[1]["name"] != cfg["baseline"]]
+    base = [j for j in jobs if j[1]["name"] == j[1]["baseline"]]
+    rest = [j for j in jobs if j[1]["name"] != j[1]["baseline"]]
     print(f"{len(jobs)} jobs ({len(cfg['conditions'])} conditions x {len(items)} items); done ones are kept", file=sys.stderr)
     with concurrent.futures.ProcessPoolExecutor(max_workers=os.cpu_count()) as pool:
+        rates = {c.get("rate", 48000) for c in cfg["conditions"]} - {48000}
+        list(pool.map(resample_item, [(cfg, item, rate) for rate in sorted(rates) for item in items]))
         for batch in (base, rest):
             list(pool.map(run_job, batch))
+
+
+def resample_item(job):
+    """WORK/corpus_RATE: the item at RATE (.in.raw), and that back at 48 kHz (.raw, .wav), the reference of the scores"""
+    cfg, item, rate = job
+    d = os.path.join(cfg["work"], f"corpus_{rate}")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, item)
+    if not os.path.exists(path + ".wav"):
+        resample(os.path.join(cfg["corpus"], item + ".raw"), 48000, path + ".in.raw", rate)
+        resample(path + ".in.raw", rate, path + ".raw", 48000)
+        write_wav(path + ".wav", read_raw(path + ".raw"))
+
+
+def resample(src, src_rate, dst, dst_rate):
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(src_rate), "-ac", "2", "-i", src,
+                    "-af", f"aresample={dst_rate}:resampler=soxr:precision=28", "-f", "s16le", dst], check=True)
 
 
 def build_codec(tree, cflags, work):
@@ -124,27 +154,35 @@ def run_job(job):
     cfg, cond, item, codec = job
     work = cfg["work"]
     res_path = os.path.join(work, "results", cond["name"], item + ".json")
-    if os.path.exists(res_path) and "odg_basic" in json.load(open(res_path)):   # has the ODG of PEAQ advanced
+    if os.path.exists(res_path) and json.load(open(res_path)).get("peaq") == "advanced":
         return cond["name"] + "/" + item + " (cached)"
     dec_dir = os.path.join(work, "decoded", cond["name"])
     os.makedirs(dec_dir, exist_ok=True)
     os.makedirs(os.path.dirname(res_path), exist_ok=True)
 
-    ref_raw = os.path.join(cfg["corpus"], item + ".raw")
-    ref_wav = os.path.join(cfg["corpus"], item + ".wav")
+    rate = cond.get("rate", 48000)
+    corpus = cfg["corpus"] if rate == 48000 else os.path.join(work, f"corpus_{rate}")
+    ref_raw = os.path.join(corpus, item + ".raw")
+    ref_wav = os.path.join(corpus, item + ".wav")
     out_raw = os.path.join(dec_dir, item + ".raw")
     out_wav = os.path.join(dec_dir, item + ".wav")
-    subprocess.run([codec, str(cond.get("encode", 1)), str(cond.get("decode", 1)), str(cond["octets"]), ref_raw,
-                    out_raw, str(cond.get("dither", 0)), str(cond.get("loss", 0)), str(cond.get("frame_us", 10000))],
-                   check=True)
+    codec_in = ref_raw if rate == 48000 else os.path.join(corpus, item + ".in.raw")
+    codec_out = out_raw if rate == 48000 else os.path.join(dec_dir, item + ".out.raw")
+    subprocess.run([codec, str(cond.get("encode", 1)), str(cond.get("decode", 1)), str(cond["octets"]), codec_in,
+                    codec_out, str(cond.get("dither", 0)), str(cond.get("loss", 0)), str(cond.get("frame_us", 10000)),
+                    str(rate)], check=True)
+    if rate != 48000:
+        resample(codec_out, rate, out_raw, 48000)
     ref = read_raw(ref_raw)
     dec = read_raw(out_raw)
+    if len(dec) != len(ref):
+        raise ValueError(f"{cond['name']}/{item}: {len(dec)} samples instead of {len(ref)}")
     write_wav(out_wav, dec)
 
     r = {"item": item, "condition": cond["name"]}
     r.update(pcm_metrics(ref, dec))
-    base_raw = os.path.join(work, "decoded", cfg["baseline"], item + ".raw")
-    if cond["name"] != cfg["baseline"] and os.path.exists(base_raw):
+    base_raw = os.path.join(work, "decoded", cond["baseline"], item + ".raw")
+    if cond["name"] != cond["baseline"] and os.path.exists(base_raw):
         r["snr_vs_baseline"] = float(np.mean([snr(read_raw(base_raw)[:, c], dec[:, c]) for c in (0, 1)]))
     r.update(peaq(cfg, ref_wav, out_wav))
     r["visqol"] = visqol(cfg, ref_wav, out_wav)
@@ -218,28 +256,16 @@ def lsd(a, b):
 
 
 # ---- perceptual models ----
-MOV_NAMES = ["BandwidthRefB", "BandwidthTestB", "Total NMRB", "WinModDiff1B", "ADBB", "EHSB", "AvgModDiff1B",
-             "AvgModDiff2B", "RmsNoiseLoudB", "MFPDB", "RelDistFramesB"]
-
-
 def peaq(cfg, ref_wav, test_wav):
+    """the ODG of PEAQ advanced"""
     env = dict(os.environ)
     if cfg.get("peaq_plugin_dir"):
         env["GST_PLUGIN_PATH"] = cfg["peaq_plugin_dir"]
-
-    def run(*opts):
-        p = subprocess.run([cfg["peaq"], *opts, ref_wav, test_wav], capture_output=True, text=True, env=env, check=True)
-        return p.stdout, float(re.search(r"Objective Difference Grade: (-?[0-9.]+)", p.stdout).group(1))
-
-    _, odg = run("--advanced")
-    out, odg_basic = run()
-    movs = {}
-    for name in MOV_NAMES:
-        m = re.search(r"^\s*" + re.escape(name) + r": (-?[0-9.]+)", out, re.M)
-        movs[name] = float(m.group(1))
-    # 2f-model (Kastner and Herre, 2019): MMS from AvgModDiff1 and ADB of PEAQ basic, 0-100 scale
-    mms = 56.1345 / (1 + (-0.0282 * movs["AvgModDiff1B"] - 0.8628) ** 2) - 27.1451 * movs["ADBB"] + 86.3515
-    return {"odg": odg, "odg_basic": odg_basic, "mms_2f": float(mms), "movs": movs}
+    p = subprocess.run([cfg["peaq"], "--advanced", ref_wav, test_wav], capture_output=True, text=True, env=env, check=True)
+    m = re.search(r"Objective Difference Grade: (-?[0-9.]+)", p.stdout)
+    if not m:
+        raise ValueError(f"no ODG for {test_wav}: {p.stdout}")
+    return {"odg": float(m.group(1)), "peaq": "advanced"}
 
 
 def visqol(cfg, ref_wav, test_wav):

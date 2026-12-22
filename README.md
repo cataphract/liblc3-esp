@@ -67,7 +67,7 @@ Decoder (decoding the reference encoder's streams to 16-bit PCM):
 | condition | ODG reference decoder | ODG fast decoder | SNR fast vs reference, mean / worst item | max deviation |
 | --- | --- | --- | --- | --- |
 | 48 kHz stereo, 120 B | -0.181 | -0.181 | 85.3 / 75.0 dB | 6 LSB |
-| 16 kHz mono, 40 B (PEAQ basic) | -2.359 | -2.357 | 85.2 / 74.3 dB | 1 LSB |
+| 16 kHz, 40 B | -1.573 | -1.572 | 85.2 / 74.3 dB | 1 LSB |
 
 Details and measurement methods: [docs/fast-encoder.md](docs/fast-encoder.md),
 [docs/fast-decoder.md](docs/fast-decoder.md).
@@ -79,8 +79,8 @@ more flash, than the committed baselines: [docs/benchmarks.md](docs/benchmarks.m
 
 ## Quality evaluation
 
-`test/perceptual/` scores the fast encoder and decoder against the reference ones with PEAQ (GstPEAQ), ViSQOL, the
-2f-model, SNR, segmental SNR and spectral distance, with paired differences, confidence intervals and an acceptance
+`test/perceptual/` scores the fast encoder and decoder against the reference ones with PEAQ (GstPEAQ), ViSQOL,
+SNR, segmental SNR and spectral distance, with paired differences, confidence intervals and an acceptance
 gate, on 22 excerpts of music and speech stored here as FLAC (credits in [NOTICE](NOTICE)). `sh test/perceptual/run.sh`
 runs it in a docker image, which is the only requirement; it is not part of `test/run.sh` or CI. Method, tool
 validation, corpus and the results: [docs/quality-eval.md](docs/quality-eval.md); how to run it:
