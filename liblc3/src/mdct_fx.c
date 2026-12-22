@@ -104,26 +104,30 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
         n /= 3;
     }
     t->nb3 = i3;
-    for (i2 = 0; n > 1; i2++) {
-        const struct lc3_fft_bf2_twiddles *tw = lc3_fft_twiddles_bf2[i2][i3];
-        int n2 = tw->n2;
-        t->n2[i2] = n2;
-        t->bf2[i2] = malloc(n2 * 2 * sizeof(int32_t));
-        if (!t->bf2[i2])
-            goto fail;
-        for (int k = 0; k < n2; k++) {
-            t->bf2[i2][2*k  ] = q31(tw->t[k].re);
-            t->bf2[i2][2*k+1] = q31(tw->t[k].im);
-        }
-        n >>= 1;
-    }
+    for (i2 = 0; n > 1; i2++, n >>= 1)
+        t->n2[i2] = lc3_fft_twiddles_bf2[i2][i3]->n2;
     t->nb2 = i2;
+
+    /* the stages in pairs (n2 = a, 2a) run as radix-4, as in fft(); only the others need a radix-2 table */
+    int np = 0;
+    while (2*np + 1 < i2 && t->n2[2*np + 1] == 2 * t->n2[2*np])
+        np++;
+    for (int s2 = 2*np; s2 < i2; s2++) {
+        const struct lc3_fft_bf2_twiddles *tw = lc3_fft_twiddles_bf2[s2][i3];
+        t->bf2[s2] = malloc(tw->n2 * 2 * sizeof(int32_t));
+        if (!t->bf2[s2])
+            goto fail;
+        for (int k = 0; k < tw->n2; k++) {
+            t->bf2[s2][2*k  ] = q31(tw->t[k].re);
+            t->bf2[s2][2*k+1] = q31(tw->t[k].im);
+        }
+    }
 
     /* two consecutive radix-2 stages (n2 = a, 2a) merge into one radix-4 stage with twiddles t, t^2, t^3 where
      * t = exp(-2 pi i j / 4a) is the twiddle of the second stage; the first stage's twiddle is t^2 */
-    for (int s2 = 0; s2 + 1 < i2; s2 += 2) {
-        int a = t->n2[s2];
-        if (a == 1 || t->n2[s2 + 1] != 2 * a)
+    for (int p = 0; p < np; p++) {
+        int s2 = 2*p, a = t->n2[s2];
+        if (a == 1)
             continue;   /* a = 1: the twiddles are 1 and -i, handled without multiplications */
         const struct lc3_fft_bf2_twiddles *w1 = lc3_fft_twiddles_bf2[s2][i3];
         const struct lc3_fft_bf2_twiddles *w2 = lc3_fft_twiddles_bf2[s2 + 1][i3];
