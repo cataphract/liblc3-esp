@@ -307,6 +307,8 @@ static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y
 
 /* ---- windowing and rotations ---- */
 
+/* the output carries FX_G + 1 more fractional bits than the Q14 window product (below 2^16, so below 2^22) */
+#define WIN_SH (14 - FX_G - 1)
 static void mdct_window(const struct fx_tab *t, const int16_t *x, int16_t *d, int32_t *y)
 {
     const int16_t *win = t->win;
@@ -320,23 +322,23 @@ static void mdct_window(const struct fx_tab *t, const int16_t *x, int16_t *d, in
     int16_t *d0 = d, *d1 = d + nd;
 
     while (x1 > x) {
-        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> 14;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> 14;
+        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> WIN_SH;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> WIN_SH;
 
-        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> 14;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> 14;
+        *(--y0) = (*d0 * *(w0++) - *(--x1) * *(--w1)) >> WIN_SH;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) >> WIN_SH;
     }
 
     for (x1 += ns; x0 < x1; ) {
-        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> 14;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> 14;
+        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> WIN_SH;
 
-        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> 14;
-        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> 14;
+        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        *(y1++) = (*(d0++) = *(x0++)) * *(w2++) + (*d1 = *(--x1)) * *(--w3) >> WIN_SH;
     }
 }
 
-/* the output carries FX_G more fractional bits: x << (FX_G + 1) times a Q31 factor, high word */
+/* x carries FX_G + 1 more fractional bits (from mdct_window): times a Q31 factor, high word */
 static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
 {
     int n4 = t->n4;
@@ -347,16 +349,16 @@ static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
 
     while (x0 < x1) {
         int32_t uwr = w0[0], uwi = w0[1]; w0 += 2;
-        int32_t xa = *(--x1) << (FX_G + 1), xb = *x0 << (FX_G + 1);
+        int32_t xa = *(--x1), xb = *x0;
         int32_t ur = mulh(-xa, uwr) + mulh(xb, uwi);
-        xb = *(x0++) << (FX_G + 1); xa = *x1 << (FX_G + 1);
+        xb = *(x0++); xa = *x1;
         int32_t ui = mulh(xb, uwr) + mulh(xa, uwi);
 
         w1 -= 2;
         int32_t vwr = w1[0], vwi = w1[1];
-        xa = *(--x1) << (FX_G + 1); xb = *x0 << (FX_G + 1);
+        xa = *(--x1); xb = *x0;
         int32_t vr = mulh(-xa, vwi) + mulh(xb, vwr);
-        xb = *(x0++) << (FX_G + 1); xa = *x1 << (FX_G + 1);
+        xb = *(x0++); xa = *x1;
         int32_t vi = -mulh(xb, vwi) - mulh(xa, vwr);
 
         y0->re = ur; y0->im = ui; y0++;
