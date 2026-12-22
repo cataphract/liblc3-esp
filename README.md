@@ -55,8 +55,8 @@ LTPF and no TNS). ODG, mean over the items (worst item):
 
 | frame, bytes per channel | reference encoder | fast encoder |
 | --- | --- | --- |
-| 10 ms, 120 B | -0.222 (-0.718) | -0.222 (-0.702) |
-| 7.5 ms, 90 B | -0.269 (-0.775) | -0.259 (-0.747) |
+| 10 ms, 120 B | -0.222 (-0.718) | -0.212 (-0.698) |
+| 7.5 ms, 90 B | -0.270 (-0.775) | -0.246 (-0.732) |
 
 Decoder (decoding the reference encoder's streams to 16-bit PCM):
 

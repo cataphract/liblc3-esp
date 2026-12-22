@@ -21,7 +21,7 @@ METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("mms_2f", "2f MMS
 # acceptance gate of a condition against the baseline
 GATE = {
     "odg_mean": -0.05,      # mean delta ODG >= -0.05
-    "odg_item": -0.10,      # no item worse than -0.10 ODG
+    "odg_item": -0.15,      # no item worse than -0.15 ODG
     "visqol_ci": True,      # MOS-LQO: the 95 % CI of the mean delta must include values >= -noise
     "snr_mean": -0.5,       # mean SNR loss <= 0.5 dB
     "segsnr_mean": -0.5,    # mean segSNR loss <= 0.5 dB

@@ -42,8 +42,8 @@ basic ODG from GstPEAQ at 48 kHz; SNR against the original for 16 kHz.
 
 | condition | reference | fast | fast minus reference, per item |
 | --- | --- | --- | --- |
-| 48 kHz, 10 ms, 120 B | ODG -0.222 (worst item -0.718) | ODG -0.222 (-0.702) | ODG worst -0.166 (glockenspiel) |
-| 48 kHz, 7.5 ms, 90 B | ODG -0.269 (-0.775) | ODG -0.259 (-0.747) | ODG mean +0.011, worst -0.115 (orchestra) |
+| 48 kHz, 10 ms, 120 B | ODG -0.222 (worst item -0.718) | ODG -0.212 (-0.698) | ODG mean +0.010, worst -0.111 (glockenspiel) |
+| 48 kHz, 7.5 ms, 90 B | ODG -0.270 (-0.775) | ODG -0.246 (-0.732) | ODG mean +0.024, worst -0.074 (castanets) |
 | 16 kHz, 10 ms, 40 B | SNR 18.69 dB | SNR 21.32 dB | SNR worst -0.57 dB |
 | 16 kHz, 7.5 ms, 30 B | SNR 17.72 dB | SNR 20.07 dB | SNR worst -0.44 dB |
 | 48 kHz PCM coded at 16, 24, 32 kHz, 7.5 and 10 ms | | | SNR mean +1.76 to +4.26 dB, worst -0.16 to -0.67 dB |
