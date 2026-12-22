@@ -1162,28 +1162,6 @@ static inline int32_t fx_abs(int32_t v) { return v < 0 ? -v : v; }
 /* high 32 bits of an unsigned 32 x 32 product (one mulhu on RV32IM) */
 static inline uint32_t fx_mulhu(uint32_t a, uint32_t b) { return (uint32_t)(((uint64_t)a * b) >> 32); }
 
-/**
- * quantize_fx() for a total shift gs = 32 + sh >= 32: v = (|x| * gm) >> gs = mulhu(|x|, gm) >> sh, exactly.
- * |x| < 2^31 and gm < 2^30 keep v below 2^29, so the 0x3fffffff saturation of quantize_fx() never applies. n is the
- * count up to and including the last pair holding a value >= 10 (0 if there is none), as in quantize_fx().
- */
-static void quantize_fx_hi(uint32_t gm, int sh, int ne,
-    const int32_t *x, int32_t *q, int *n)
-{
-    int last = -1;
-
-    for (int i = 0; i < ne; i++) {
-        int32_t s = x[i] >> 31;
-        uint32_t a = (uint32_t)((x[i] ^ s) - s);
-        uint32_t v = fx_mulhu(a, gm) >> sh;
-
-        q[i] = ((int32_t)v ^ s) - s;
-        last = v >= 10 ? i : last;
-    }
-
-    *n = ((last >> 1) + 1) << 1;
-}
-
 /* fx_db_q16() of a 32-bit value, in 32-bit arithmetic (the same result) */
 static int32_t fx_db32_q16(uint32_t v)
 {
@@ -1267,34 +1245,52 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
 
 /**
  * Quantization, integer: q = x * 10^(-g/28), both Q4. n = count of significants.
+ *
+ * q = (|x| * gm) >> gs, with the product on 64 bits, limited to 0x3fffffff. gs is 0 or more for the table range.
+ * For gs >= 32 the product is mulhu(|x|, gm) >> (gs - 32), below 2^29 (|x| < 2^31, gm < 2^30). Else, with the
+ * product hi:lo, the result is hi << (32 - gs) | lo >> gs as long as hi < 2^(gs - 2); above, it is limited. That needs
+ * 2 <= gs <= 31: for 0 and 1, gm and gs are both scaled up by 2 (gm < 2^30, so gm << 2 still fits 32 bits).
+ * n is the count up to and including the last pair holding a value >= 10 (0 if there is none).
  */
 static void quantize_fx(enum lc3_dt dt, enum lc3_srate sr, int g_int,
     const int32_t *x, int32_t *q, int *n)
 {
-    const int64_t gm = fx_gm[g_int - FX_G_MIN];
-    const int gs = fx_gs[g_int - FX_G_MIN];
+    uint32_t gm = fx_gm[g_int - FX_G_MIN];
+    int gs = fx_gs[g_int - FX_G_MIN];
     int ne = lc3_ne(dt, sr);
+    int last = -1;
 
     if (gs >= 32) {
-        quantize_fx_hi((uint32_t)gm, gs - 32, ne, x, q, n);
-        return;
-    }
+        gs -= 32;
 
-    *n = ne;
+        for (int i = 0; i < ne; i++) {
+            int32_t s = x[i] >> 31;
+            uint32_t a = (uint32_t)((x[i] ^ s) - s);
+            uint32_t v = fx_mulhu(a, gm) >> gs;
 
-    for (int i = 0; i < ne; i += 2) {
-        int32_t v[2];
-
-        for (int k = 0; k < 2; k++) {
-            int32_t a = fx_abs(x[i+k]);
-            int64_t p = (int64_t)a * gm;
-            p = gs >= 0 ? p >> gs : p << -gs;
-            v[k] = p > 0x3fffffff ? 0x3fffffff : (int32_t)p;
-            q[i+k] = x[i+k] < 0 ? -v[k] : v[k];
+            q[i] = ((int32_t)v ^ s) - s;
+            last = v >= 10 ? i : last;
+        }
+    } else {
+        if (gs < 2) {
+            gm <<= 2;
+            gs += 2;
         }
 
-        *n = v[0] >= 10 || v[1] >= 10 ? ne : *n - 2;
+        const uint32_t hi_max = 1u << (gs - 2);
+
+        for (int i = 0; i < ne; i++) {
+            int32_t s = x[i] >> 31;
+            uint32_t a = (uint32_t)((x[i] ^ s) - s);
+            uint32_t hi = fx_mulhu(a, gm);
+            uint32_t v = hi >= hi_max ? 0x3fffffff : hi << (32 - gs) | a * gm >> gs;
+
+            q[i] = ((int32_t)v ^ s) - s;
+            last = v >= 10 ? i : last;
+        }
     }
+
+    *n = ((last >> 1) + 1) << 1;
 }
 
 /**
@@ -1332,6 +1328,16 @@ static int compute_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
             uint32_t b = (uint32_t)(fx_abs(x[i+1]) + 6) >> 4;
 
             const uint8_t *lut = lut_coeff[state];
+
+            /* both zero: no sign bits, no escape, no count of LSB bits, and no new end of the significant range */
+            if (!(a | b)) {
+                nbits += lc3_spectrum_bits[lut[0]][0];
+                state = (state << 4) + 1;
+
+                if (lsb_mode && nbits > nbits_budget && nbits_lsb_end < 0)
+                    nbits_lsb_end = nbits_lsb;
+                continue;
+            }
 
             int s = (a != 0) + (b != 0);
             nbits += s * 2048;
@@ -1398,6 +1404,9 @@ static void put_quantized_fx(lc3_bits_t *bits,
     bool high_rate = resolve_modes(sr, nbytes, NULL);
     int ne = lc3_ne(dt, sr);
 
+    struct lc3_wloc w;
+    lc3_wloc_load(&w, bits);
+
     uint8_t state = 0;
 
     for (int i = 0, h = 0; h < 2; h++) {
@@ -1410,19 +1419,25 @@ static void put_quantized_fx(lc3_bits_t *bits,
 
             const uint8_t *lut = lut_coeff[state];
 
+            if (!(a | b)) {
+                lc3_wloc_put_symbol0(bits, &w, lc3_spectrum_models + lut[0]);
+                state = (state << 4) + 1;
+                continue;
+            }
+
             uint32_t m = (a | b) >> 2;
             unsigned k = 0, shr = 0;
 
             if (m) {
 
                 if (lsb_mode)
-                    lc3_put_symbol(bits,
+                    lc3_wloc_put_symbol(bits, &w,
                         lc3_spectrum_models + lut[k++], 16);
 
                 for (m >>= lsb_mode; m; m >>= 1, k++) {
-                    lc3_put_bit(bits, (a >> k) & 1);
-                    lc3_put_bit(bits, (b >> k) & 1);
-                    lc3_put_symbol(bits,
+                    lc3_wloc_put_bits(bits, &w, (a >> k) & 1, 1);
+                    lc3_wloc_put_bits(bits, &w, (b >> k) & 1, 1);
+                    lc3_wloc_put_symbol(bits, &w,
                         lc3_spectrum_models + lut[LC3_MIN(k, 3)], 16);
                 }
 
@@ -1433,33 +1448,41 @@ static void put_quantized_fx(lc3_bits_t *bits,
                 k = LC3_MIN(k, 3);
             }
 
-            if (a) lc3_put_bit(bits, x[i+0] < 0);
-            if (b) lc3_put_bit(bits, x[i+1] < 0);
+            if (a) lc3_wloc_put_bits(bits, &w, x[i+0] < 0, 1);
+            if (b) lc3_wloc_put_bits(bits, &w, x[i+1] < 0, 1);
 
             a >>= shr;
             b >>= shr;
 
-            lc3_put_symbol(bits, lc3_spectrum_models + lut[k], a + 4*b);
+            lc3_wloc_put_symbol(bits, &w,
+                lc3_spectrum_models + lut[k], a + 4*b);
 
             state = (state << 4) + (k > 1 ? 12 + k : 1 + (a + b) * (k + 1));
         }
     }
+
+    lc3_wloc_store(bits, &w);
 }
 
 static void put_residual_fx(lc3_bits_t *bits, int nbits, int32_t *x, int n)
 {
+    struct lc3_wloc w;
+    lc3_wloc_load(&w, bits);
+
     for (int i = 0; i < n && nbits > 0; i++) {
 
-        int32_t xr = fx_abs(x[i]);
-        if (xr < 10)
+        int32_t xi = x[i];
+        if ((uint32_t)(xi + 9) <= 18)       /* |xi| < 10 */
             continue;
 
-        bool b = ((xr & 15) < 10) ^ (x[i] < 0);
-        lc3_put_bit(bits, b);
+        bool b = ((fx_abs(xi) & 15) < 10) ^ (xi < 0);
+        lc3_wloc_put_bits(bits, &w, b, 1);
         nbits--;
 
-        x[i] += b ? -5 : 5;
+        x[i] = xi + (b ? -5 : 5);
     }
+
+    lc3_wloc_store(bits, &w);
 }
 
 static void put_lsb_fx(lc3_bits_t *bits, int nbits, const int32_t *x, int n)
@@ -1486,28 +1509,46 @@ static void put_lsb_fx(lc3_bits_t *bits, int nbits, const int32_t *x, int n)
     }
 }
 
+/**
+ * Noise level estimation, integer (see estimate_noise)
+ *
+ * The first loop sums the values at the centre of the zero runs, each below 10 in magnitude. The second loop of the
+ * float version counts the coefficients from n on as zero while it still reads the quantized values at the centre of
+ * the window, which can be large past n: it becomes a sum over the tail. The tail terms are summed modulo 2^32 and
+ * ORed: a term of 4096 or more makes the level nf = 0 (the sum then is at least 7.5 ns, as ns <= 480).
+ */
 static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw, const int32_t *x, int n)
 {
     int bw_stop = lc3_ne(dt, (enum lc3_srate)LC3_MIN(bw, LC3_BANDWIDTH_FB));
     int w = 1 + (dt >= LC3_DT_7M5) + (dt>= LC3_DT_10M);
 
-    int64_t sum = 0;
-    int i, ns = 0, z = 0;
+    uint32_t sum = 0, big = 0;
+    int i, ns = 0, z = 0, end = LC3_MIN(n, bw_stop);
 
-    for (i = 6 * (1 + dt) - w; i < LC3_MIN(n, bw_stop); i++) {
-        z = fx_abs(x[i]) < 10 ? z + 1 : 0;
-        if (z > 2*w)
+    for (i = 6 * (1 + dt) - w; i < end; i++) {
+        if ((uint32_t)(x[i] + 9) > 18)
+            z = 0;
+        else if (++z > 2*w)
             sum += fx_abs(x[i - w]), ns++;
     }
 
-    for ( ; i < bw_stop + w; i++)
-        if (++z > 2*w)
-            sum += fx_abs(x[i - w]), ns++;
+    /* the coefficients i = i .. bw_stop + w - 1 count as zero: from the one that makes z > 2 w, each adds x[i - w] */
+    i += LC3_MAX(2*w - z, 0);
+
+    if (i < bw_stop + w) {
+        ns += bw_stop + w - i;
+
+        for (i -= w; i < bw_stop; i++) {
+            uint32_t a = (uint32_t)fx_abs(x[i]);
+            sum += a;
+            big |= a;
+        }
+    }
 
     /* nf = 8 - (int)(16 * sum_float / ns + 0.5), with sum_float = sum / 16 */
     int nf = ns ? 8 - (int)((2 * sum + ns) / (2 * ns)) : 8;
 
-    return LC3_CLIP(nf, 0, 7);
+    return big >> 12 ? 0 : LC3_CLIP(nf, 0, 7);
 }
 
 void lc3_spec_analyze_fx(

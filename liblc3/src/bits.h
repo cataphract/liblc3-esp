@@ -229,6 +229,100 @@ LC3_HOT static inline void lc3_put_bits(
 }
 
 /**
+ * Local writer: the arithmetic coder interval and the bit accumulator of a bitstream held in a local variable, for
+ * hot writing loops (the compiler keeps the fields in registers instead of going through the bitstream pointer).
+ * lc3_wloc_load() copies them in and lc3_wloc_store() writes them back. Between the two, the bitstream must only be
+ * written through the lc3_wloc_put_*() functions: they save and restore the local state around the out-of-line calls.
+ */
+struct lc3_wloc {
+    unsigned low, range, accu_v;
+    int carry, accu_n;
+};
+
+LC3_HOT static inline void lc3_wloc_load(struct lc3_wloc *w, const lc3_bits_t *bits)
+{
+    w->low = bits->ac.low;
+    w->range = bits->ac.range;
+    w->carry = bits->ac.carry;
+    w->accu_v = bits->accu.v;
+    w->accu_n = bits->accu.n;
+}
+
+LC3_HOT static inline void lc3_wloc_store(lc3_bits_t *bits, const struct lc3_wloc *w)
+{
+    bits->ac.low = w->low;
+    bits->ac.range = w->range;
+    bits->ac.carry = w->carry;
+    bits->accu.v = w->accu_v;
+    bits->accu.n = w->accu_n;
+}
+
+/**
+ * Put from 1 to 32 bits, as lc3_put_bits()
+ */
+LC3_HOT static inline void lc3_wloc_put_bits(
+    lc3_bits_t *bits, struct lc3_wloc *w, unsigned v, int n)
+{
+    if (w->accu_n + n <= LC3_ACCU_BITS) {
+        w->accu_v |= v << w->accu_n;
+        w->accu_n += n;
+    } else {
+        bits->accu.v = w->accu_v;
+        bits->accu.n = w->accu_n;
+        lc3_put_bits_generic(bits, v, n);
+        w->accu_v = bits->accu.v;
+        w->accu_n = bits->accu.n;
+    }
+}
+
+/**
+ * Put arithmetic coder symbol, as lc3_put_symbol()
+ */
+LC3_HOT static inline void lc3_wloc_put_symbol(
+    lc3_bits_t *bits, struct lc3_wloc *w,
+    const struct lc3_ac_model *model, unsigned s)
+{
+    const struct lc3_ac_symbol *symbols = model->s;
+    unsigned range = w->range >> 10;
+
+    w->low += range * symbols[s].low;
+    w->range = range * symbols[s].range;
+
+    w->carry |= w->low >> 24;
+    w->low &= 0xffffff;
+
+    if (w->range < 0x10000) {
+        bits->ac.low = w->low;
+        bits->ac.range = w->range;
+        bits->ac.carry = w->carry;
+        lc3_ac_write_renorm(bits);
+        w->low = bits->ac.low;
+        w->range = bits->ac.range;
+        w->carry = bits->ac.carry;
+    }
+}
+
+/**
+ * Put arithmetic coder symbol 0, as lc3_wloc_put_symbol(bits, w, model, 0): the interval of symbol 0 starts at 0
+ * in every model, so only the range changes
+ */
+LC3_HOT static inline void lc3_wloc_put_symbol0(
+    lc3_bits_t *bits, struct lc3_wloc *w, const struct lc3_ac_model *model)
+{
+    w->range = (w->range >> 10) * model->s[0].range;
+
+    if (w->range < 0x10000) {
+        bits->ac.low = w->low;
+        bits->ac.range = w->range;
+        bits->ac.carry = w->carry;
+        lc3_ac_write_renorm(bits);
+        w->low = bits->ac.low;
+        w->range = bits->ac.range;
+        w->carry = bits->ac.carry;
+    }
+}
+
+/**
  * Get a bit
  */
 LC3_HOT static inline int lc3_get_bit(lc3_bits_t *bits)
