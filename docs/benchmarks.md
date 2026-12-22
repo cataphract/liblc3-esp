@@ -17,6 +17,7 @@ a committed baseline (`test/bench_check.py`). They fail when a figure is above i
 * The sizes are those of the codec library alone, from the linker maps of `c6_encode` (encoder only) and `h2_bench`
   (encoder and decoder; `h2_bench_iram` with `CONFIG_LC3_DECODER_HOT_IN_IRAM`). Flash is the size in the image, with
   the code and data that are copied to internal RAM.
+* The `_noltpf` cases are the encoder without `CONFIG_LC3_ENCODER_LTPF`.
 * Stereo cases count both channels. State is per channel.
 * Heap peak is the largest heap use at any moment of setup and coding. Stable use is the heap in use at the end, after
   all frames and a new setup of the same configuration, so memory that leaks counts in it. Both include the state of all

@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER. */
+/* Modified by cataphract, 2026: fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER, LC3_ENCODER_LTPF. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -203,8 +203,22 @@ _Static_assert(sizeof(fast_scratch.q) >= (60 + 480) * sizeof(int16_t), "time sam
 _Static_assert(sizeof(fast_scratch.x) >= LC3_LTPF_ANALYSE_FX_WORK * sizeof(int16_t), "LTPF analysis must fit in x");
 #else
 static int32_t fast_q_scratch[480];
+#if LC3_ENCODER_LTPF
 static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
 #endif
+#endif
+
+/**
+ * Count of time samples of the previous frame the encoder keeps
+ */
+static int encoder_hist(enum lc3_srate sr_pcm)
+{
+#if LC3_STATE_COMPACT && !LC3_ENCODER_LTPF
+    return LC3_ENCODER_HIST(0);
+#else
+    return lc3_nt(sr_pcm);
+#endif
+}
 
 /**
  * Time samples of the frame, with room for lc3_nt() previous ones
@@ -552,7 +566,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     enum lc3_srate sr = encoder->sr;
 
 #if LC3_STATE_COMPACT
-    int16_t *xd = (int16_t *)(encoder->x + lc3_nt(encoder->sr_pcm) / 2);
+    int16_t *xd = (int16_t *)(encoder->x + encoder_hist(encoder->sr_pcm) / 2);
     i32a_t *X = (i32a_t *)fast_x_scratch;
 #else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
@@ -587,6 +601,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     return 0;
 }
 
+#if LC3_ENCODER_LTPF
 /**
  * LTPF analysis of the fast encoder, left out when it has no effect
  * hist            The lc3_nt() samples before the frame
@@ -623,6 +638,7 @@ static bool analyze_ltpf_fast(struct lc3_encoder *encoder, const int16_t *hist,
 
     return lc3_ltpf_analyse_fx(dt, sr_pcm, ltpf, x, data, fast_ltpf_work);
 }
+#endif /* LC3_ENCODER_LTPF */
 
 /**
  * Frame Analysis
@@ -643,7 +659,7 @@ static int analyze(struct lc3_encoder *encoder,
     int16_t *xt = encoder_xt(encoder);
     float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr_pcm);
-    int nt = lc3_nt(sr_pcm);
+    int nt = encoder_hist(sr_pcm);
 
     float *xd = encoder->x + encoder->xd_off;
     float *xf = xs;
@@ -660,7 +676,12 @@ static int analyze(struct lc3_encoder *encoder,
 
     if (lc3_fast_encode) {
         att = lc3_attdet_run_fx(dt, sr_pcm, nbytes, &encoder->attdet, hist + nt - 6, x, stride);
+#if LC3_ENCODER_LTPF
         side->pitch_present = analyze_ltpf_fast(encoder, hist, x, stride, nbytes, &side->ltpf);
+#else
+        side->pitch_present = false;
+        lc3_ltpf_disable(&side->ltpf);
+#endif
     } else {
 #if LC3_REFERENCE_PATHS
         att = lc3_attdet_run(dt, sr_pcm, nbytes, &encoder->attdet, xt);

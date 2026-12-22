@@ -75,6 +75,23 @@ ESP32-H2 at 96 MHz, `test_apps/h2_bench`, mean cycles per frame (all channels), 
 
 The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 kHz case.
 
+`CONFIG_LC3_ENCODER_LTPF=n` leaves the analysis out (the `_noltpf` cases of the benchmarks):
+
+| | with LTPF | without |
+| --- | --- | --- |
+| instructions per frame, 48 kHz stereo music, 120 B | 300k | 299k |
+| instructions per frame, mono at 32, 24, 16, 8 kHz | 178k, 156k, 128k, 102k | 112k, 93k, 71k, 52k |
+| H2 cycles per frame, 48 kHz stereo music, 120 B | 356k | 352k |
+| H2 cycles per frame, 16 kHz mono speech | 146k | 85k |
+| code in internal RAM | 22.0 kB | 18.8 kB |
+| flash | 78.6 kB | 73.7 kB |
+| state per channel, 48 kHz, 10 ms | 1348 B | 656 B |
+| state per channel, 16 kHz, 10 ms | 868 B | 256 B |
+| conformance tests, encoder and encoder with decoder (quality-eval.md, section 6) | 30 of 30 | 8 of 30 |
+
+The 8 tests are those at 48 kHz and 96 kbit/s or more, where the streams are identical. Largest item difference from the
+reference in the others: 0.69 ODG at 8 kHz, 0.61 at 16 kHz, 0.26 at 24 kHz, 0.23 at 32 kHz, 0.13 at 48 kHz.
+
 The figures below, on the ESP32-C6, were measured on an encoder without TNS and LTPF.
 
 ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, default IRAM placement, no radio. Cycle counter around each

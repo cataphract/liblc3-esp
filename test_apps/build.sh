@@ -6,7 +6,7 @@
 # code only with its option: the regression test for linker.lf.in and linker_dec.lf.in.
 # Then builds test_apps/h2_bench for the ESP32-H2 (default and with CONFIG_LC3_DECODER_HOT_IN_IRAM) and fails if the
 # library's code in internal RAM or static RAM is more than 2 %, or its flash more than 5 %, above sizes_baseline.json,
-# in these builds or in c6_encode. "--update" writes the measured sizes to that file.
+# in these builds or in c6_encode (default and without CONFIG_LC3_ENCODER_LTPF). "--update" writes the measured sizes to that file.
 # Needs an ESP-IDF 5.5.6 environment (idf.py in PATH, IDF_PATH set). Run from anywhere:  sh test_apps/build.sh
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -16,6 +16,12 @@ rm -f "$BUILD/sdkconfig"   # the sdkconfig lives in the build directory: sdkconf
 idf.py -C "$APP" -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" set-target esp32c6
 idf.py -C "$APP" -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" build
 ELF="$BUILD/c6_encode.elf"
+NBUILD="$BUILD-noltpf"   # the same without CONFIG_LC3_ENCODER_LTPF, for its sizes
+rm -f "$NBUILD/sdkconfig"
+idf.py -C "$APP" -B "$NBUILD" -D SDKCONFIG="$NBUILD/sdkconfig" \
+    -D SDKCONFIG_DEFAULTS="$APP/sdkconfig.defaults;$APP/sdkconfig.noltpf" set-target esp32c6
+idf.py -C "$APP" -B "$NBUILD" -D SDKCONFIG="$NBUILD/sdkconfig" \
+    -D SDKCONFIG_DEFAULTS="$APP/sdkconfig.defaults;$APP/sdkconfig.noltpf" build
 fail=0
 # some names exist twice (fft is also a function of the float MDCT, which stays in flash): any copy in RAM counts
 for sym in lc3_encode fft lc3_mdct_forward_fx_q4 lc3_spec_encode_fx lc3_spectrum_lows_fx; do
@@ -58,7 +64,8 @@ idf.py -C "$HAPP" -B "$HBUILD-iram" -D SDKCONFIG="$HBUILD-iram/sdkconfig" \
     -D SDKCONFIG_DEFAULTS="$HAPP/sdkconfig.defaults;$HAPP/sdkconfig.iram" set-target esp32h2
 idf.py -C "$HAPP" -B "$HBUILD-iram" -D SDKCONFIG="$HBUILD-iram/sdkconfig" \
     -D SDKCONFIG_DEFAULTS="$HAPP/sdkconfig.defaults;$HAPP/sdkconfig.iram" build
-python "$HERE/sizes.py" c6_encode="$BUILD/c6_encode.map" h2_bench="$HBUILD/h2_bench.map" \
+python "$HERE/sizes.py" c6_encode="$BUILD/c6_encode.map" \
+    c6_encode_noltpf="$NBUILD/c6_encode.map" h2_bench="$HBUILD/h2_bench.map" \
     h2_bench_iram="$HBUILD-iram/h2_bench.map" > "$BUILD/sizes.json"
 python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline.json" "$BUILD/sizes.json" "$@"
 echo "RESULT: PASS"

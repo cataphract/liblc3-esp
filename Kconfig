@@ -22,6 +22,17 @@ menu "LC3 codec (liblc3-esp)"
             serve to check the fast code against upstream and are needed by the tests. Leave it off in a product:
             it costs flash, and without an FPU the float code is many times slower. See README.md.
 
+    config LC3_ENCODER_LTPF
+        bool "Pitch analysis (LTPF) in the fast encoder"
+        depends on LC3_ENCODER
+        default y
+        help
+            Lets the fast encoder signal the pitch that drives the long term postfilter of the decoder, which improves
+            voiced sound at low bitrates. The filter has no effect at 48 kHz from 110 bytes (10 ms) or 83 bytes
+            (7.5 ms) per frame and channel: an encoder used only there loses nothing with this option off. Off, it
+            saves CPU time at the other bitrates, internal RAM and encoder state, but the frames of lower rates
+            sound worse. See README.md.
+
     config LC3_ENCODER_HOT_IN_IRAM
         bool "Fast encoder per-frame code in internal RAM"
         depends on LC3_ENCODER
@@ -29,7 +40,7 @@ menu "LC3 codec (liblc3-esp)"
         help
             Runs the per-frame code and tables of the fast encoder from internal RAM, so that encoding does not
             wait on the flash cache it shares with the radio stack. On by default: it saves about a quarter of
-            the encoding time for about 26 kB of internal RAM. Turn it off when internal RAM is short and the
+            the encoding time for about 32 kB of internal RAM (29 kB without LC3_ENCODER_LTPF). Turn it off when internal RAM is short and the
             encoder has time to spare. See README.md.
 
     config LC3_DECODER_HOT_IN_IRAM

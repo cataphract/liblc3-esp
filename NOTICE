@@ -10,9 +10,9 @@ Changes made to liblc3 (Apache-2.0 section 4(b); each file also carries a "Modif
 
 Modified upstream files, all under liblc3/:
   include/lc3_private.h   decoder state of the fast decoder; encoder state of the fast encoder; the macros LC3_REFERENCE_PATHS, LC3_ENCODER,
-                          LC3_DECODER
-  src/lc3.c               fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); the three macros leave
-                          out the reference paths, the encoder, the decoder
+                          LC3_DECODER, LC3_ENCODER_LTPF
+  src/lc3.c               fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); the four macros leave
+                          out the reference paths, the encoder, the decoder, the LTPF analysis of the fast encoder
   src/spec.c, src/spec.h  integer spectrum analysis and coding; integer spectrum decoding
   src/sns.c, src/sns.h    integer SNS analysis; integer SNS synthesis
   src/tns.c, src/tns.h    integer TNS synthesis and analysis

@@ -27,22 +27,22 @@ def main():
 
 def check(base, new):
     failures = 0
-    print(f"{'case':18s} {'figure':20s} {'baseline':>9s} {'now':>9s} {'change':>8s} {'limit':>6s}")
+    print(f"{'case':24s} {'figure':20s} {'baseline':>9s} {'now':>9s} {'change':>8s} {'limit':>6s}")
     for case in sorted(base.keys() | new.keys()):
         b, n = base.get(case, {}), new.get(case, {})
         for key in sorted(b.keys() | n.keys()):
             if key not in b or key not in n:
-                print(f"{case:18s} {key:20s} only in the {'baseline' if key in b else 'results'}  FAIL")
+                print(f"{case:24s} {key:20s} only in the {'baseline' if key in b else 'results'}  FAIL")
                 failures += 1
             elif key == "hash":
                 if b[key] != n[key]:
-                    print(f"{case:18s} note: the output differs from the baseline's")
+                    print(f"{case:24s} note: the output differs from the baseline's")
             else:
                 limit = LIMITS.get(key, DEFAULT_LIMIT)
                 bad = n[key] * 100 > b[key] * (100 + limit)
                 change = 100 * (n[key] / b[key] - 1) if b[key] else 0.0
                 failures += bad
-                print(f"{case:18s} {key:20s} {b[key]:9d} {n[key]:9d} {change:+7.2f}% {limit:5.0f}%{'  FAIL' if bad else ''}")
+                print(f"{case:24s} {key:20s} {b[key]:9d} {n[key]:9d} {change:+7.2f}% {limit:5.0f}%{'  FAIL' if bad else ''}")
     print(f"BENCHMARK GATE: {'FAIL (%d)' % failures if failures else 'PASS'}")
     return 1 if failures else 0
 

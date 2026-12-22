@@ -17,8 +17,12 @@ fi
 rm -rf "$WORK/results"
 mkdir -p "$WORK/results"
 gcc -O2 -shared -fPIC -I"$QEMU_DIR" "$HERE/count.c" -o "$WORK/count.so" $(pkg-config --cflags --libs glib-2.0)
-for m in enc dec; do
-    if [ $m = enc ]; then parts="-DLC3_ENCODER=1 -DLC3_DECODER=0"; else parts="-DLC3_ENCODER=0 -DLC3_DECODER=1"; fi
+for m in enc enc_noltpf dec; do   # enc_noltpf: the encoder without CONFIG_LC3_ENCODER_LTPF
+    case $m in
+        enc) parts="-DLC3_ENCODER=1 -DLC3_DECODER=0";;
+        enc_noltpf) parts="-DLC3_ENCODER=1 -DLC3_DECODER=0 -DLC3_ENCODER_LTPF=0";;
+        dec) parts="-DLC3_ENCODER=0 -DLC3_DECODER=1";;
+    esac
     riscv32-esp-elf-gcc -march=rv32imac_zicsr_zifencei -O2 -std=gnu17 -w -ffunction-sections -fdata-sections \
         -fstrict-volatile-bitfields -fno-jump-tables -fno-tree-switch-conversion \
         -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=0 $parts \
@@ -26,20 +30,23 @@ for m in enc dec; do
         -nostartfiles -static -Wl,--gc-sections,--wrap=malloc,--wrap=calloc,--wrap=realloc -lm -o "$WORK/$m.elf"
 done
 
-# run NAME enc|dec FRAME_US RATE CHANNELS BYTES INPUT
+# run NAME enc|enc_noltpf|dec FRAME_US RATE CHANNELS BYTES INPUT
 run() {
     name=$1; m=$2; input=$7
     "$QEMU_DIR/qemu-riscv32" -plugin "$WORK/count.so,out=$WORK/results/$name.count" \
         "$WORK/$m.elf" "$3" "$4" "$5" "$6" "$DATA/$input" > "$WORK/results/$name.out" &
 }
-run enc48s_music     enc 10000 48000 2 120 music_48_2.s16
-run enc48s_speech    enc 10000 48000 2 120 speech_48_2.s16
-run enc48s_75_music  enc  7500 48000 2  90 music_48_2.s16
-run enc32m_music     enc 10000 32000 1  80 music_32_1.s16
-run enc24m_speech    enc 10000 24000 1  60 speech_24_1.s16
-run enc16m_speech    enc 10000 16000 1  40 speech_16_1.s16
-run enc16m_75_speech enc  7500 16000 1  30 speech_16_1.s16
-run enc8m_speech     enc 10000  8000 1  30 speech_8_1.s16
+for m in enc enc_noltpf; do
+    s=${m#enc}
+    run enc48s_music$s     $m 10000 48000 2 120 music_48_2.s16
+    run enc48s_speech$s    $m 10000 48000 2 120 speech_48_2.s16
+    run enc48s_75_music$s  $m  7500 48000 2  90 music_48_2.s16
+    run enc32m_music$s     $m 10000 32000 1  80 music_32_1.s16
+    run enc24m_speech$s    $m 10000 24000 1  60 speech_24_1.s16
+    run enc16m_speech$s    $m 10000 16000 1  40 speech_16_1.s16
+    run enc16m_75_speech$s $m  7500 16000 1  30 speech_16_1.s16
+    run enc8m_speech$s     $m 10000  8000 1  30 speech_8_1.s16
+done
 run dec48s_music     dec 10000 48000 2 120 d48s_music.lc3
 run dec48s_speech    dec 10000 48000 2 100 d48s_speech.lc3
 run dec48s_cast      dec 10000 48000 2 120 d48s_cast.lc3

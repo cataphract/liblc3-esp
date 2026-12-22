@@ -137,12 +137,21 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | --- | --- | --- |
 | `CONFIG_LC3_ENCODER`, `CONFIG_LC3_DECODER` | n | build the encoder / decoder API; without one, its functions are not defined and only its code leaves the image |
 | `CONFIG_LC3_REFERENCE_PATHS` | n | add the float reference encoder and decoder (for tests); without it only the fast paths are built |
+| `CONFIG_LC3_ENCODER_LTPF` | y | pitch analysis in the fast encoder; n saves RAM and CPU time, and costs quality at low bitrates (below) |
 | `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code and arithmetic-coder tables in internal RAM, +32.2 kB (`linker.lf.in`) |
 | `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +10.9 kB (`linker_dec.lf.in`) |
 
 A component that uses the codec selects what it needs (`select LC3_ENCODER`,
 ...). In a plain host build the macros `LC3_ENCODER` and `LC3_DECODER` default
-to 1 and `LC3_REFERENCE_PATHS` to 0.
+to 1, `LC3_ENCODER_LTPF` to 1 and `LC3_REFERENCE_PATHS` to 0.
+
+`CONFIG_LC3_ENCODER_LTPF=n` saves 3.2 kB of internal RAM for code, 0.6 to 0.7 kB
+of state per encoder and 4.9 kB of flash. At 48 kHz from 110 bytes (10 ms) or 83
+bytes (7.5 ms) per channel the stream is the same, because the postfilter of the
+decoder is off there. At lower bitrates and rates the encoder takes 37 to 49 %
+fewer instructions, but voiced sound is worse: up to 0.69 ODG at 8 and 16 kHz, and
+the encoder no longer passes the conformance tests there
+([docs/fast-encoder.md](docs/fast-encoder.md)).
 
 Timings for 7.5 ms frames and the worst frame:
 [docs/iram-options.md](docs/iram-options.md).

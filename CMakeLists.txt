@@ -38,7 +38,7 @@ idf_component_register(
 # CONFIG_LC3_REFERENCE_PATHS=n leaves out the reference float encoder and decoder, CONFIG_LC3_ENCODER=n and
 # CONFIG_LC3_DECODER=n the whole encoder and decoder (see Kconfig); the linker then drops the code and tables that
 # nothing references any more (the build must keep -ffunction-sections and --gc-sections, as ESP-IDF does).
-foreach(opt REFERENCE_PATHS ENCODER DECODER)
+foreach(opt REFERENCE_PATHS ENCODER DECODER ENCODER_LTPF)
     if(CONFIG_LC3_${opt})
         set(lc3_${opt} 1)
     else()
@@ -49,6 +49,7 @@ endforeach()
 target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0
     -DLC3_ENCODER=${lc3_ENCODER} -DLC3_DECODER=${lc3_DECODER})
 
-# LC3_REFERENCE_PATHS also sets the size of the encoder state (LC3_ENCODER_MEM_T, lc3_private.h): it is exported, so
-# that the components that require this one see the layout the library has.
-target_compile_definitions(${COMPONENT_LIB} PUBLIC LC3_REFERENCE_PATHS=${lc3_REFERENCE_PATHS})
+# LC3_REFERENCE_PATHS and LC3_ENCODER_LTPF also set the size of the encoder state (LC3_ENCODER_MEM_T, lc3_private.h):
+# they are exported, so that the components that require this one see the layout the library has.
+target_compile_definitions(${COMPONENT_LIB} PUBLIC LC3_REFERENCE_PATHS=${lc3_REFERENCE_PATHS}
+    LC3_ENCODER_LTPF=${lc3_ENCODER_LTPF})
