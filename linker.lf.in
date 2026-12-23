@@ -41,3 +41,4 @@ entries:
     sns:enum_mvpq (noflash)
     if LC3_S3_VECTOR = y:
         tns_ltpf:lc3_s3_attdet_energy (noflash)
+        dec:lc3_s3_idct16 (noflash)

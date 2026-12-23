@@ -24,6 +24,7 @@
 #include "ltpf_arm.h"
 #if LC3_S3_VECTOR
 #include "tns_ltpf.h"
+#include "dec.h"
 #endif
 
 
@@ -1078,6 +1079,10 @@ static inline void synthesize_fx_template(
     const int32_t *x0, int32_t *x, int n,
     const int32_t *c, const int w, int fade)
 {
+#if LC3_S3_VECTOR
+    lc3_s3_ltpf_synthesize(xh, nh, lag, x0, x, n, c, w, fade);
+    return;
+#endif
     int32_t g = fade <= 0 ? 1 << 30 : 0;
     int32_t g_incr = fade ? ((fade > 0 ? 1 : -1) * ((1 << 30) + n/2) / n) : 0;
     int32_t yb[2*MAX_FILTER_WIDTH], xb[2*MAX_FILTER_WIDTH];

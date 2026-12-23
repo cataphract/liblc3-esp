@@ -34,6 +34,7 @@
 #include "plc.h"
 #if LC3_S3_VECTOR
 #include "../../s3/enc_bands.h"
+#include "dec.h"
 #endif
 
 
@@ -1158,6 +1159,11 @@ static void store_s16_fx(
     const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
+#if LC3_S3_VECTOR
+    lc3_s3_store_s16(xs, ns, pcm, stride);
+    return;
+#endif
+
     /* two samples per iteration (ns is even), one range test for both */
     for (const dec_i32a *xe = xs + ns; xs < xe; xs += 2, pcm += 2 * stride) {
         int32_t s0 = (xs[0] + (1 << 9)) >> 10;
@@ -1293,6 +1299,9 @@ static int shape_fx(enum lc3_dt dt, enum lc3_srate sr,
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
+#if LC3_S3_VECTOR
+    return lc3_s3_shape(nb, lim, x, s0, n, m, (int32_t *)y);
+#endif
     int8_t p[LC3_MAX_BANDS], t[LC3_MAX_BANDS];
     uint32_t l[LC3_MAX_BANDS];
     int tmax = INT32_MIN;
