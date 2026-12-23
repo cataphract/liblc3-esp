@@ -1,18 +1,18 @@
 # IRAM options: cost and gain
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, no float paths. RAM: static internal RAM of `liblc3.a`
-(`esp_idf_size --archives`). CPU: median frame / worst steady frame over music, speech, castanets, a sweep and noise,
-% of the frame duration.
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, no float paths, no radio traffic. RAM: static internal RAM of `liblc3.a`
+(`test_apps/sizes.py`). CPU: mean / worst frame of all channels, % of the frame duration, from `test_apps/h2_bench` built
+for the ESP32-C6 with the first second of each recording.
 
-| option | internal RAM | 48 kHz stereo 120 B, 10 ms | 16 kHz mono 40 B, 10 ms | 48 kHz stereo 90 B, 7.5 ms | 16 kHz mono 30 B, 7.5 ms |
-| --- | --- | --- | --- | --- | --- |
-| encoder code in flash | 7.4 kB | 31.8 / 35.2 % | 7.2 / 8.1 % | 34.5 / 39.4 % | 8.9 / 10.1 % |
-| encoder code in IRAM (default) | +26.0 kB | 24.3 / 28.5 % | 5.9 / 6.2 % | 27.0 / 31.0 % | 6.9 / 7.3 % |
-| decoder code in flash (default) | | 14.9 / 15.7 % | 3.0 / 3.2 % | 16.3 / 17.0 % | 3.5 / 4.0 % |
-| decoder code in IRAM | +10.9 kB | 14.9 / 15.8 % | 3.0 / 3.2 % | 16.4 / 17.1 % | 3.5 / 3.6 % |
+| option | internal RAM | 48 kHz stereo music 120 B, 10 ms | 48 kHz stereo music 90 B, 7.5 ms | 16 kHz mono speech 40 B, 10 ms |
+| --- | --- | --- | --- | --- |
+| encoder in flash (`CONFIG_LC3_ENCODER_HOT_IN_IRAM=n`) | 4.0 kB | 33.2 / 48.9 % | 36.0 / 53.4 % | 14.3 / 20.1 % |
+| encoder, default: LTPF in flash, the rest in internal RAM | 29.6 kB | 22.1 / 29.6 % | 23.9 / 30.6 % | 9.1 / 10.8 % |
+| encoder, all in internal RAM (`CONFIG_LC3_ENCODER_LTPF_IN_IRAM=y`) | 33.0 kB | 22.2 / 29.7 % | 24.0 / 30.9 % | 9.1 / 10.7 % |
+| decoder in flash (default) | 0.1 kB | 13.1 / 24.0 % | 14.0 / 21.7 % | 3.2 / 5.2 % |
+| decoder in internal RAM (`CONFIG_LC3_DECODER_HOT_IN_IRAM=y`) | 12.7 kB | 13.0 / 19.2 % | 13.9 / 20.2 % | 3.2 / 4.9 % |
 
-The table was measured on an encoder without TNS and LTPF. The figures below are those of the current encoder, on an
-ESP32-H2 at 96 MHz without radio traffic.
+The worst frames contain interrupts and flash cache misses.
 
 ## Encoder placement on the ESP32-H2
 

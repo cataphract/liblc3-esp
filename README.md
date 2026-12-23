@@ -2,7 +2,7 @@
 
 [liblc3](https://github.com/google/liblc3) (LC3 / LC3 Plus codec, Apache-2.0)
 as an ESP-IDF component, with a fast integer encoder and decoder for chips
-without an FPU. Verified on the ESP32-C6 only; other chips are untested. The
+without an FPU. Verified on the ESP32-C6 and ESP32-H2; other chips are untested. The
 upstream tree is under `liblc3/` (base v1.1.3, `96a3af0`); our changes are
 listed in [NOTICE](NOTICE).
 
@@ -100,38 +100,36 @@ component was compared, in both placements of our per-frame code
 (`CONFIG_LC3_ENCODER_HOT_IN_IRAM`, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, see Build
 options).
 
-* Quality: same encoder quality (ODG -0.222 against -0.225). The decoder has no
-  full-scale errors; Espressif's has them on 3 of 22 items.
-* CPU: 6 to 7 times fewer encoder cycles and half the decoder cycles.
-* Flash: 29 % (encoder) and 18 % (decoder) smaller image.
+* Quality: Espressif's decoder has full-scale errors on 3 of 22 items; ours has none.
+* CPU, default placement: 4.6 to 6.5 times fewer encoder cycles, 1.5 to 2.3 times fewer decoder cycles.
+* Flash: 21 % (encoder) and 23 % (decoder) smaller image.
 * RAM: more internal RAM than Espressif's in every configuration.
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, 10 ms frames. CPU: cycle counter
-around the calls for all channels of a frame, interrupts off, no radio, median
-frame of music (48 kHz) or speech (16 kHz), in % of the frame duration. RAM:
-total internal RAM per role (static of the library + heap per instance +
-one-time tables + stack in the call), measured with heap counters and wrapped
-allocators.
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, 10 ms frames, no radio. CPU: cycle
+counter around the calls for all channels of a frame of music (48 kHz) or
+speech (16 kHz), in % of the frame duration; Espressif's is the median frame, ours
+the mean. RAM: total internal RAM per role (static of the library + heap per
+instance + one-time tables + stack of the task that calls).
 
 Encoder:
 
 | | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
 | --- | --- | --- | --- | --- | --- | --- |
 | esp_audio_codec 2.7.0 | flash | 100.6 kB | 143 % (not real time) | 41.6 % | 12.7 kB | 6.8 kB |
-| liblc3-esp | IRAM (default) | 71.3 kB | 24.3 % | 5.9 % | 54.8 kB | 41.7 kB |
-| liblc3-esp | flash | 71.3 kB | 31.8 % | 7.2 % | 28.8 kB | 15.7 kB |
+| liblc3-esp | IRAM, LTPF in flash (default) | 79.2 kB | 22.1 % | 9.1 % | 40.7 kB | 35.5 kB |
+| liblc3-esp | flash | 79.2 kB | 33.2 % | 14.3 % | 15.1 kB | 9.8 kB |
 
 Decoder:
 
 | | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
 | --- | --- | --- | --- | --- | --- | --- |
 | esp_audio_codec 2.7.0 | flash | 82.0 kB | 30.3 % | 4.9 % | 15.2 kB | 7.1 kB |
-| liblc3-esp | flash (default) | 66.9 kB | 14.9 % | 3.0 % | 32.6 kB | 10.5 kB |
-| liblc3-esp | IRAM | 66.9 kB | 14.9 % | 3.0 % | 43.5 kB | 21.4 kB |
+| liblc3-esp | flash (default) | 63.4 kB | 13.1 % | 3.2 % | 28.4 kB | 8.9 kB |
+| liblc3-esp | IRAM | 63.4 kB | 13.0 % | 3.2 % | 41.0 kB | 21.4 kB |
 
 liblc3-esp CPU figures are those of
-[docs/iram-options.md](docs/iram-options.md). The decoder
-RAM at 16 kHz with the IRAM option is the sum of the measured parts. Flash
+[docs/iram-options.md](docs/iram-options.md). Our RAM is
+the sum of the parts, each measured. Flash
 image: code, read-only data and initialised data of the role, from a link of
 the library objects with `--gc-sections` with the riscv32-esp-elf toolchain and no libc: Espressif's
 `lib/esp32c6/libesp_audio_codec.a` from the registry zip (roots `esp_lc3_enc_*` / `esp_lc3_dec_*`), ours compiled with
@@ -145,10 +143,10 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | `CONFIG_LC3_ENCODER`, `CONFIG_LC3_DECODER` | n | build the encoder / decoder API; without one, its functions are not defined and only its code leaves the image |
 | `CONFIG_LC3_REFERENCE_PATHS` | n | add the float encoder and decoder of liblc3 (for tests); without it only the fast paths are built |
 | `CONFIG_LC3_ENCODER_LTPF` | y | pitch analysis in the fast encoder; n saves RAM and CPU time, and costs quality at low bitrates (below) |
-| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code (without TNS and LTPF) and arithmetic-coder tables in internal RAM, +22.9 kB (`linker.lf.in`) |
-| `CONFIG_LC3_ENCODER_TNS_IN_IRAM` | as above | TNS of the encoder in internal RAM, +2.3 kB (`linker_tns.lf.in`) |
-| `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` | n | pitch analysis of the encoder in internal RAM, +3.0 kB; of use below 110 bytes (10 ms) or 83 bytes (7.5 ms) at 48 kHz and at lower rates (`linker_ltpf.lf.in`) |
-| `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +10.9 kB (`linker_dec.lf.in`) |
+| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code (without TNS and LTPF) and arithmetic-coder tables in internal RAM, +23.4 kB (`linker.lf.in`) |
+| `CONFIG_LC3_ENCODER_TNS_IN_IRAM` | as above | TNS of the encoder in internal RAM, +2.2 kB (`linker_tns.lf.in`) |
+| `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` | n | pitch analysis of the encoder in internal RAM, +3.4 kB; of use below 110 bytes (10 ms) or 83 bytes (7.5 ms) at 48 kHz and at lower rates (`linker_ltpf.lf.in`) |
+| `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +12.6 kB (`linker_dec.lf.in`) |
 
 A component that uses the codec selects what it needs (`select LC3_ENCODER`,
 ...). In a plain host build the macros `LC3_ENCODER` and `LC3_DECODER` default

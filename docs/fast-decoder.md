@@ -116,26 +116,23 @@ checks that `lc3_fast_decode` 0 decodes bit-exact with upstream (PCM hash, with 
 ## Board measurements
 
 ESP32-C6 at 160 MHz, `test_apps/c6_decode` built with ESP-IDF 5.5.6 (only the app image written at 0x10000), no radio running, task on core 0 at priority 19, 300 frames per case, all channels of a
-frame timed together (`esp_timer_get_time()`, `esp_cpu_get_cycle_count()`), interrupts on. Each case ran twice per
-build with the same means (within 1 %); the table gives the second round. Lost: 13 of 300 frames (4.3 %).
+frame timed together (`esp_timer_get_time()`, `esp_cpu_get_cycle_count()`), interrupts on; second round of the app. Lost: 13 of 300 frames (4.3 %).
 
 | case | float decoder, mean / worst | fast, code in flash, mean / worst | fast, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, mean / worst |
 | --- | --- | --- | --- |
-| 16 kHz mono 40 B, voiced | 4200 / 5640 us (672k cycles) | 491 / 716 us (78.4k) | 489 / 614 us (78.2k) |
-| 16 kHz mono 40 B, voiced, 13 lost | 4111 / 5629 us | 475 / 686 us | 474 / 612 us |
-| 48 kHz stereo 120 B, music-like | 16277 / 16571 us (2604k) | 1514 / 1838 us (242.1k) | 1514 / 1557 us (242.2k) |
-| 48 kHz stereo 120 B, music-like, 13 lost | 16157 / 16428 us | 1483 / 1817 us | 1483 / 1549 us |
-| 48 kHz stereo 100 B, voiced (LTPF on every frame) | 40049 / 45730 us (6408k) | 5479 / 5963 us (876.5k) | 5475 / 5952 us (875.9k) |
-| 48 kHz stereo 100 B, voiced, 13 lost | 38940 / 45739 us | 5282 / 5963 us | 5278 / 5952 us |
+| 16 kHz mono 40 B, voiced | 4340 / 5780 us (694k cycles) | 427 / 692 us (68.2k) | 376 / 499 us (60.0k) |
+| 16 kHz mono 40 B, voiced, 13 lost | 4245 / 5776 us | 416 / 671 us | 365 / 492 us |
+| 48 kHz stereo 120 B, music-like | 16631 / 16965 us (2661k) | 1324 / 1604 us (211.6k) | 1245 / 1279 us (199.2k) |
+| 48 kHz stereo 120 B, music-like, 13 lost | 16507 / 16801 us | 1297 / 1600 us | 1222 / 1274 us |
+| 48 kHz stereo 100 B, voiced (LTPF on every frame) | 40372 / 45933 us (6459k) | 2689 / 3081 us (430.0k) | 2567 / 2932 us (410.6k) |
+| 48 kHz stereo 100 B, voiced, 13 lost | 39296 / 45983 us | 2606 / 3087 us | 2488 / 2932 us |
 
-The float decoder takes 42 % of the CPU for 16 kHz mono and does not fit 48 kHz stereo in a 10 ms frame (16 to
-40 ms). Fast decoder: 4.9 % for 16 kHz mono, 15 % for 48 kHz stereo music and 55 % for 48 kHz stereo with LTPF active on
-every frame (the LTPF filter is the largest stage there; see the profile above). With the float decoder built in the
-IRAM image (where `lc3_decode` itself is in IRAM) its means drop by 1 to 3 %.
+The float decoder takes 43 % of the CPU for 16 kHz mono and does not fit 48 kHz stereo in a 10 ms frame (17 to
+40 ms). Fast decoder: 4.3 % for 16 kHz mono, 13 % for 48 kHz stereo music and 27 % for 48 kHz stereo with LTPF active on
+every frame.
 
-IRAM placement (`CONFIG_LC3_DECODER_HOT_IN_IRAM`): the means do not change; the worst frames drop by 0.1 to 0.3 ms
-(16 kHz, 48 kHz music) and not at all on the LTPF case, without radio load. The internal RAM cost and the cycle
-counts with interrupts off are in the README (Build options).
+IRAM placement (`CONFIG_LC3_DECODER_HOT_IN_IRAM`), without radio load: the means drop by 5 to 12 % in this app, which
+also holds the float decoder, and by about 1 % or less in `test_apps/h2_bench` (iram-options.md); the worst frames drop by 0.15 to 0.3 ms.
 
 ## Board run
 

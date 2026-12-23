@@ -65,26 +65,26 @@ ESP32-H2 at 96 MHz, `test_apps/h2_bench`, mean cycles per frame (all channels), 
 
 | case | H2 cycles | instructions, mean | worst |
 | --- | --- | --- | --- |
-| 48 kHz stereo music, 10 ms, 120 B | 354k | 300k | 361k |
-| 48 kHz stereo speech, 10 ms, 120 B | 360k | 304k | 368k |
-| 48 kHz stereo music, 7.5 ms, 90 B | 287k | 242k | 294k |
-| 32 kHz mono music, 10 ms, 80 B | | 178k | 217k |
-| 24 kHz mono speech, 10 ms, 60 B | | 156k | 181k |
-| 16 kHz mono speech, 10 ms, 40 B | 150k | 128k | 148k |
-| 8 kHz mono speech, 10 ms, 30 B | | 102k | 116k |
+| 48 kHz stereo music, 10 ms, 120 B | 355k | 301k | 358k |
+| 48 kHz stereo speech, 10 ms, 120 B | 360k | 305k | 367k |
+| 48 kHz stereo music, 7.5 ms, 90 B | 288k | 244k | 293k |
+| 32 kHz mono music, 10 ms, 80 B | | 174k | 210k |
+| 24 kHz mono speech, 10 ms, 60 B | | 154k | 177k |
+| 16 kHz mono speech, 10 ms, 40 B | 148k | 126k | 144k |
+| 8 kHz mono speech, 10 ms, 30 B | | 100k | 113k |
 
-The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 kHz case.
+The LTPF analysis runs in the mono cases only: about 54k instructions of the 16 kHz case.
 
 `CONFIG_LC3_ENCODER_LTPF=n` leaves the analysis out (the `_noltpf` cases of the benchmarks):
 
 | | with LTPF | without |
 | --- | --- | --- |
-| instructions per frame, 48 kHz stereo music, 120 B | 300k | 299k |
-| instructions per frame, mono at 32, 24, 16, 8 kHz | 178k, 156k, 128k, 102k | 112k, 93k, 71k, 52k |
-| H2 cycles per frame, 48 kHz stereo music, 120 B | 354k | 352k |
-| H2 cycles per frame, 16 kHz mono speech | 150k | 85k |
-| code in internal RAM (default placement; with LTPF in internal RAM 22.0 kB) | 19.0 kB | 18.8 kB |
-| flash | 78.6 kB | 73.7 kB |
+| instructions per frame, 48 kHz stereo music, 120 B | 301k | 301k |
+| instructions per frame, mono at 32, 24, 16, 8 kHz | 174k, 154k, 126k, 100k | 113k, 94k, 72k, 52k |
+| H2 cycles per frame, 48 kHz stereo music, 120 B | 355k | 354k |
+| H2 cycles per frame, 16 kHz mono speech | 148k | 86k |
+| code in internal RAM (default placement; with LTPF in internal RAM 22.8 kB) | 19.4 kB | 19.2 kB |
+| flash | 79.4 kB | 73.9 kB |
 | state per channel, 48 kHz, 10 ms | 1348 B | 656 B |
 | state per channel, 16 kHz, 10 ms | 868 B | 256 B |
 | conformance tests, encoder and encoder with decoder (quality-eval.md, section 6) | 30 of 30 | 8 of 30 |
@@ -92,19 +92,15 @@ The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 
 The 8 tests are those at 48 kHz and 96 kbit/s or more, where the streams are identical. Largest item difference from the
 SIG reference encoder (`LC3.exe`) in the others: 0.69 ODG at 8 kHz, 0.61 at 16 kHz, 0.26 at 24 kHz, 0.23 at 32 kHz, 0.13 at 48 kHz.
 
-The figures below, on the ESP32-C6, were measured on an encoder without TNS and LTPF.
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, default placement, no radio: `test_apps/h2_bench` built for the ESP32-C6 with
+the first second of each recording. Cycles per frame, all channels; the worst frame contains interrupts and cache misses.
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, default IRAM placement, no radio. Cycle counter around each
-`lc3_encode()` of all channels of a frame, interrupts off; 5 rounds over excerpts of the corpus (1 s music, 0.5 s
-speech and castanets), a sweep and noise; median frame of the music excerpt, worst steady frame over all signals.
-
-| format | median | worst |
+| format | mean | worst |
 | --- | --- | --- |
-| 48 kHz stereo, 10 ms, 120 B per channel | 387.6k cycles, 24.2 % of the frame | 454.4k, 28.4 % (sweep) |
-| 48 kHz stereo, 7.5 ms, 90 B per channel | 322.6k cycles, 26.9 % | 370.6k, 30.9 % (sweep) |
-| 16 kHz mono, 10 ms, 40 B | 94.0k cycles, 5.9 % | 6.2 % |
-| 16 kHz mono, 7.5 ms, 30 B | 82.9k cycles, 6.9 % | 7.3 % |
+| 48 kHz stereo music, 10 ms, 120 B per channel | 354k cycles, 22.1 % of the frame | 473k, 29.6 % |
+| 48 kHz stereo speech, 10 ms, 120 B per channel | 358k cycles, 22.3 % | 440k, 27.5 % |
+| 48 kHz stereo music, 7.5 ms, 90 B per channel | 287k cycles, 23.9 % | 368k, 30.6 % |
+| 16 kHz mono speech, 10 ms, 40 B | 145k cycles, 9.1 % | 173k, 10.8 % |
 
-Instruction counts per mono frame (qemu-system-riscv32, esp32c3 machine, `-icount shift=0`, C6 build of the
-encoder): 48 kHz 10 ms 185k (float encoder 3933k), 7.5 ms 137k (3144k); 16 kHz 10 ms 80k, 7.5 ms 71k; 48 kHz PCM
-coded at 16 kHz 111k (10 ms) and 95k (7.5 ms), at 32 kHz 148k (10 ms).
+The float encoder takes 3933k instructions per mono frame at 48 kHz, 10 ms, and 3144k at 7.5 ms (qemu-system-riscv32, C6
+build).
