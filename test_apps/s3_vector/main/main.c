@@ -19,11 +19,11 @@ static void run(void *arg)
 {
     vTaskDelay(pdMS_TO_TICKS(1500));
     for (;;) {
-        int bad = 0;
+        int bad = 0, ran = 0;
         printf("BENCH BEGIN\n");
-        #define RUN(p) if (test_##p) { int n = test_##p(); printf("TEST %s: %s (%d differences)\n", #p, n ? "FAIL" : "ok", n); bad += n; }
+        #define RUN(p) if (test_##p) { int n = test_##p(); printf("TEST %s: %s (%d differences)\n", #p, n ? "FAIL" : "ok", n); bad += n; ran++; }
         PARTS(RUN)
-        printf("S3 VECTOR TESTS: %s\nBENCH END\n", bad ? "FAIL" : "PASS");
+        printf("S3 VECTOR TESTS: %s (%d parts ran)\nBENCH END\n", bad || !ran ? "FAIL" : "PASS", ran);
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
 }
