@@ -1,7 +1,8 @@
 # Contributing
 
 Bug reports and patches are welcome. Before a pull request run `sh test/run.sh` and, with ESP-IDF 5.5.6 loaded,
-`sh test_apps/build.sh`. Keep changes to files under `liblc3/` small and say in the description which upstream
+`sh test_apps/build.sh`. Compiler warnings are errors in these scripts and in CI (`WERROR= sh test/run.sh` turns that
+off for the host tests, for a compiler with new warnings). Keep changes to files under `liblc3/` small and say in the description which upstream
 hunks you touch. Fixes that belong to upstream liblc3 should also go to google/liblc3.
 
 ## Updating liblc3 (maintainers)

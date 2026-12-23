@@ -13,7 +13,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 L="$ROOT/liblc3"
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
-FLAGS="-O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0"
+FLAGS="-O2 -Wall -Wextra ${WERROR--Werror} -DLC3_PLUS=0 -DLC3_PLUS_HR=0"
 SRCS=$(ls "$L"/src/*.c)
 
 for ref in 1 0; do

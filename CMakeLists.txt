@@ -61,7 +61,15 @@ foreach(opt REFERENCE_PATHS ENCODER DECODER ENCODER_LTPF S3_VECTOR)
     endif()
 endforeach()
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0
+# LC3_WERROR in the environment (set by test_apps/build.sh): warnings are errors. ESP-IDF exempts some, named here.
+if(DEFINED ENV{LC3_WERROR})
+    set(lc3_warnings -Wall -Wextra -Werror -Werror=extra -Werror=unused-function -Werror=unused-variable
+        -Werror=unused-but-set-variable -Werror=deprecated-declarations)
+else()
+    set(lc3_warnings -w)
+endif()
+
+target_compile_options(${COMPONENT_LIB} PRIVATE -O2 ${lc3_warnings} -DLC3_PLUS=0 -DLC3_PLUS_HR=0
     -DLC3_ENCODER=${lc3_ENCODER} -DLC3_DECODER=${lc3_DECODER} -DLC3_S3_VECTOR=${lc3_S3_VECTOR})
 
 # LC3_REFERENCE_PATHS and LC3_ENCODER_LTPF also set the size of the encoder state (LC3_ENCODER_MEM_T, lc3_private.h):

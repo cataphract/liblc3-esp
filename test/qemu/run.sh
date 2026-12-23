@@ -23,7 +23,7 @@ for m in enc enc_noltpf dec; do   # enc_noltpf: the encoder without CONFIG_LC3_E
         enc_noltpf) parts="-DLC3_ENCODER=1 -DLC3_DECODER=0 -DLC3_ENCODER_LTPF=0";;
         dec) parts="-DLC3_ENCODER=0 -DLC3_DECODER=1";;
     esac
-    riscv32-esp-elf-gcc -march=rv32imac_zicsr_zifencei -O2 -std=gnu17 -w -ffunction-sections -fdata-sections \
+    riscv32-esp-elf-gcc -march=rv32imac_zicsr_zifencei -O2 -std=gnu17 -Wall -Wextra ${WERROR--Werror} -Wno-unused-parameter -Wno-deprecated-declarations -ffunction-sections -fdata-sections \
         -fstrict-volatile-bitfields -fno-jump-tables -fno-tree-switch-conversion \
         -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=0 $parts \
         -I"$ROOT/include" -I"$ROOT/liblc3/include" -I"$ROOT/liblc3/src" "$HERE/bench.c" "$ROOT"/liblc3/src/*.c \

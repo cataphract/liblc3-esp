@@ -32,8 +32,11 @@ static uint64_t hash = 1469598103934665603ull;
 static void *codec[2];
 static int channels, nbytes, ns;
 static uint8_t *pos;
+#if LC3_DECODER
 static int16_t pcm[960];
+#else
 static uint8_t frames_out[2][400];
+#endif
 
 int main(int argc, char **argv)
 {

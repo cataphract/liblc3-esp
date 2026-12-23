@@ -12,7 +12,7 @@ ROOT=$(cd "$HERE/.." && pwd)
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 for v in 1:0 0:0 0:1; do
-    gcc -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_ENCODER_LTPF=${v%:*} -DLC3_REFERENCE_PATHS=${v#*:} \
+    gcc -O2 -Wall -Wextra ${WERROR--Werror} -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_ENCODER_LTPF=${v%:*} -DLC3_REFERENCE_PATHS=${v#*:} \
         -I"$ROOT/liblc3/include" -I"$ROOT/liblc3/src" "$HERE/noltpf_check.c" "$ROOT"/liblc3/src/*.c -lm -o "$W/check"
     "$W/check" > "$W/$v" || { echo "LC3_ENCODER_LTPF:LC3_REFERENCE_PATHS $v: a frame or a setup failed"; exit 1; }
 done

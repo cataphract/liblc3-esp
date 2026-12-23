@@ -224,6 +224,7 @@ static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
 static int encoder_hist(enum lc3_srate sr_pcm)
 {
 #if LC3_STATE_COMPACT && !LC3_ENCODER_LTPF
+    (void)sr_pcm;
     return LC3_ENCODER_HIST(0);
 #else
     return lc3_nt(sr_pcm);
@@ -504,16 +505,16 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
     struct region { int is : 8; int ie : 8; };
 
     static const struct region bws_table_7m5[][LC3_BANDWIDTH_SWB+1] = {
-        { { 51, 63+1 } },
-        { { 45, 55+1 }, { 58, 63+1 } },
-        { { 42, 51+1 }, { 53, 58+1 }, { 60, 63+1 } },
-        { { 40, 48+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
+        [LC3_BANDWIDTH_WB] = { { 51, 63+1 } },
+        [LC3_BANDWIDTH_SSWB] = { { 45, 55+1 }, { 58, 63+1 } },
+        [LC3_BANDWIDTH_SWB] = { { 42, 51+1 }, { 53, 58+1 }, { 60, 63+1 } },
+        [LC3_BANDWIDTH_FB] = { { 40, 48+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
     };
     static const struct region bws_table_10m[][LC3_BANDWIDTH_SWB+1] = {
-        { { 53, 63+1 } },
-        { { 47, 56+1 }, { 59, 63+1 } },
-        { { 44, 52+1 }, { 54, 59+1 }, { 60, 63+1 } },
-        { { 41, 49+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
+        [LC3_BANDWIDTH_WB] = { { 53, 63+1 } },
+        [LC3_BANDWIDTH_SSWB] = { { 47, 56+1 }, { 59, 63+1 } },
+        [LC3_BANDWIDTH_SWB] = { { 44, 52+1 }, { 54, 59+1 }, { 60, 63+1 } },
+        [LC3_BANDWIDTH_FB] = { { 41, 49+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
     };
     static const int l_table_7m5[LC3_BANDWIDTH_SWB+1] = { 4, 4, 3, 2 };
     static const int l_table_10m[LC3_BANDWIDTH_SWB+1] = { 4, 4, 3, 1 };
@@ -526,7 +527,7 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
     if (bwn <= bw0 || lc3_hr(sr))
         return bwn;
 
-    const struct region *bwr = (dt == LC3_DT_7M5 ? bws_table_7m5 : bws_table_10m)[bwn-1];
+    const struct region *bwr = (dt == LC3_DT_7M5 ? bws_table_7m5 : bws_table_10m)[bwn];
     const int *l_table = dt == LC3_DT_7M5 ? l_table_7m5 : l_table_10m;
 
     for (enum lc3_bandwidth bw = bw0; bw < bwn; bw++) {
@@ -695,16 +696,10 @@ static int analyze(struct lc3_encoder *encoder,
     const int16_t *x, int stride, int nbytes, struct side_data *side)
 {
     enum lc3_dt dt = encoder->dt;
-    enum lc3_srate sr = encoder->sr;
     enum lc3_srate sr_pcm = encoder->sr_pcm;
 
-    int16_t *xt = encoder_xt(encoder);
-    float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr_pcm);
     int nt = encoder_hist(sr_pcm);
-
-    float *xd = encoder->x + encoder->xd_off;
-    float *xf = xs;
 
     /* --- Temporal --- */
 
@@ -712,6 +707,7 @@ static int analyze(struct lc3_encoder *encoder,
 #if LC3_STATE_COMPACT
     int16_t *hist = (int16_t *)encoder->x;   /* the samples before the frame, kept in the encoder */
 #else
+    int16_t *xt = encoder_xt(encoder);
     int16_t *hist = xt - nt;
 #endif
     bool att;
@@ -748,6 +744,10 @@ static int analyze(struct lc3_encoder *encoder,
         return analyze_fast(encoder, x, stride, nbytes, att, side);
 
 #if LC3_REFERENCE_PATHS
+    enum lc3_srate sr = encoder->sr;
+    float *xs = encoder->x + encoder->xs_off;
+    float *xd = encoder->x + encoder->xd_off;
+    float *xf = xs;
     float e[LC3_MAX_BANDS];
 
     lc3_mdct_forward(dt, sr_pcm, sr, xs, xd, xf);
@@ -785,7 +785,6 @@ static void encode(struct lc3_encoder *encoder,
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr;
 
-    float *xf = encoder->x + encoder->xs_off;
     enum lc3_bandwidth bw = side->bw;
 
     lc3_bits_t bits;
@@ -809,7 +808,7 @@ static void encode(struct lc3_encoder *encoder,
         lc3_spec_encode_fx(&bits, dt, sr, nbytes, &side->spec, fast_q_scratch);
 #if LC3_REFERENCE_PATHS
     else
-        lc3_spec_encode(&bits, dt, sr, bw, nbytes, &side->spec, xf);
+        lc3_spec_encode(&bits, dt, sr, bw, nbytes, &side->spec, encoder->x + encoder->xs_off);
 #endif
 
     lc3_flush_bits(&bits);

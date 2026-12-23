@@ -3,6 +3,6 @@
 set -e
 cd "$(dirname "$0")/../.."
 T=$(mktemp -d); trap 'rm -r "$T"' EXIT
-gcc -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=0 -Iliblc3/include -Iliblc3/src \
+gcc -O2 -Wall -Wextra ${WERROR--Werror} -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=0 -Iliblc3/include -Iliblc3/src \
     test_apps/s3_vector/main/test_codec.c liblc3/src/*.c -lm -o "$T/codec"
 "$T/codec"
