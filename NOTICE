@@ -30,6 +30,8 @@ Added files, Copyright 2026 cataphract, Apache-2.0:
   CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_tns.lf.in, linker_ltpf.lf.in, linker_dec.lf.in,
   s3/tns_ltpf.S, s3/tns_ltpf.h   vector code for the ESP32-S3
   include/lc3_fast.h, test/, test_apps/, docs/
+  s3/enc_spec.S, s3/enc_spec.c, s3/enc_spec.h, s3/enc_spec_asm.h, s3/enc_bands.S, s3/enc_bands.h   encoder kernels
+                  for the ESP32-S3
 
 Audio excerpts in test/perceptual/excerpts/ and test/bench_data/ (test material only, not part of the library; not covered by the
 Apache-2.0 licence of the code).
