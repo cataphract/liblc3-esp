@@ -7,8 +7,8 @@ a committed baseline (`test/bench_check.py`). They fail when a figure is above i
 | --- | --- | --- | --- | --- |
 | instructions per frame, mean and worst frame | +2 % | `test/qemu/run.sh` | `test/qemu/baseline.json` | job `bench` |
 | codec state, stack, heap: tables, peak, stable use | +2 % | `test/qemu/run.sh` | `test/qemu/baseline.json` | job `bench` |
-| code in internal RAM, static RAM | +2 % | `test_apps/build.sh` | `test_apps/sizes_baseline.json` | job `esp32c6` |
-| flash | +5 % | `test_apps/build.sh` | `test_apps/sizes_baseline.json` | job `esp32c6` |
+| code in internal RAM, static RAM | +2 % | `test_apps/build.sh` | `test_apps/sizes_baseline_idf<version>.json` | job `esp32c6`, ESP-IDF 5.5.6 and 6.1.1 |
+| flash | +5 % | `test_apps/build.sh` | `test_apps/sizes_baseline_idf<version>.json` | job `esp32c6`, ESP-IDF 5.5.6 and 6.1.1 |
 | cycles per frame, mean; stack, heap peak and stable use | +2 % | `test_apps/bench_board.py` | `test_apps/bench_board_h2.json` | no, needs an ESP32-H2 |
 
 * CI has no board, so it judges CPU time by the instructions that qemu-riscv32 executes for code built with the compiler

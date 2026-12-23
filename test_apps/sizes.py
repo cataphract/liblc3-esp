@@ -16,11 +16,26 @@ def main():
 
 
 def sizes(path):
-    out = subprocess.run([sys.executable, "-m", "esp_idf_size", "--archives", "--format", "json", path], check=True,
-                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
-    lib = json.loads(out)["liblc3.a"]
-    return {"iram": lib.get(".iram0.text", 0), "ram": lib["ram_st_total"] - lib.get(".iram0.text", 0),
-            "flash": lib["flash_total"]}
+    text = report(path, "json2")   # ESP-IDF 6; the tool of ESP-IDF 5 has "json" only
+    if text is None:
+        lib = json.loads(report(path, "json"))["liblc3.a"]
+        iram = lib.get(".iram0.text", 0)
+        return {"iram": iram, "ram": lib["ram_st_total"] - iram, "flash": lib["flash_total"]}
+
+    lib = next(a for a in json.loads(text).values() if a["abbrev_name"] == "liblc3.a")
+    s = {name: v["size"] for m in lib["memory_types"].values() for name, v in m["sections"].items()}
+    iram = s.get(".iram0.text", 0)
+    ram = sum(v for name, v in s.items() if name.startswith(".dram0."))
+    flash = sum(v for name, v in s.items() if name.startswith(".flash."))
+    return {"iram": iram, "ram": ram, "flash": flash + iram + s.get(".dram0.data", 0)}
+
+
+def report(path, fmt):
+    r = subprocess.run([sys.executable, "-m", "esp_idf_size", "--archives", "--format", fmt, path],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if r.returncode and fmt != "json2":
+        sys.exit(r.stderr)
+    return r.stdout if r.returncode == 0 else None
 
 
 if __name__ == "__main__":

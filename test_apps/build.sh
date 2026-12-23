@@ -5,9 +5,10 @@
 # per-frame encoder code and tables are in internal RAM (0x4080xxxx to 0x4087xxxx), and the LTPF analysis and the
 # per-frame fast decoder code only with their options: the regression test for the linker*.lf.in files.
 # Then builds test_apps/h2_bench for the ESP32-H2 (default and with all per-frame code in internal RAM) and fails if the
-# library's code in internal RAM or static RAM is more than 2 %, or its flash more than 5 %, above sizes_baseline.json,
-# in these builds or in c6_encode (default and without CONFIG_LC3_ENCODER_LTPF). "--update" writes the measured sizes to that file.
-# Needs an ESP-IDF 5.5.6 environment (idf.py in PATH, IDF_PATH set). Run from anywhere:  sh test_apps/build.sh
+# library's code in internal RAM or static RAM is more than 2 %, or its flash more than 5 %, above
+# sizes_baseline_idf<version>.json, in these builds or in c6_encode (default and without CONFIG_LC3_ENCODER_LTPF).
+# "--update" writes the measured sizes to that file. Needs an ESP-IDF 5.5.6 or 6.1.1 environment (export.sh sourced), the
+# versions that have a baseline. Run from anywhere:  sh test_apps/build.sh
 set -e
 export LC3_WERROR=1   # warnings of the library and of the test apps are errors
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -78,5 +79,5 @@ done
 python "$HERE/sizes.py" c6_encode="$BUILD/c6_encode.map" \
     c6_encode_noltpf="$NBUILD/c6_encode.map" h2_bench="$HBUILD/h2_bench.map" \
     h2_bench_iram="$HBUILD-iram/h2_bench.map" > "$BUILD/sizes.json"
-python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline.json" "$BUILD/sizes.json" "$@"
+python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline_idf$ESP_IDF_VERSION.json" "$BUILD/sizes.json" "$@"
 echo "RESULT: PASS"

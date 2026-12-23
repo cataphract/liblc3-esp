@@ -188,7 +188,7 @@ Timings for 7.5 ms frames and the worst frame:
 ```
 sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
                         # with upstream, and test/noref.sh (build without the float paths)
-sh test_apps/build.sh   # ESP-IDF 5.5.6: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
+sh test_apps/build.sh   # ESP-IDF 5.5.6 or 6.1.1: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
 ```
 
 The perceptual evaluation is separate: `sh test/perceptual/run.sh` (needs only docker, not part of CI), see

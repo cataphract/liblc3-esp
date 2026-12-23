@@ -12,6 +12,7 @@ Based on liblc3 v1.1.3.
 * New options `CONFIG_LC3_ENCODER_LTPF` (default y), `CONFIG_LC3_ENCODER_TNS_IN_IRAM` (follows
   `CONFIG_LC3_ENCODER_HOT_IN_IRAM`) and `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` (default n).
 * Faster decoder, and less RAM for the encoder and the decoder tables.
+* CI also builds with ESP-IDF 6.1.
 * Tests: benchmarks with limits in CI, stricter quality gate (PEAQ advanced), and a runner for the LC3 conformance
   software.
 
