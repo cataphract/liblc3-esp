@@ -16,7 +16,7 @@ git checkout master
 git merge -X subtree=liblc3 vX.Y.Z -m "Merge liblc3 vX.Y.Z into liblc3/"
 ```
 
-Resolve conflicts using the lists of changed upstream code in docs/fast-encoder.md and docs/fast-decoder.md. Then:
+Resolve conflicts using the list of modified upstream files in NOTICE. Then:
 
 1. Set `UPSTREAM_BASE` in `test/run.sh` to the full commit hash of the release.
 2. `sh test/run.sh` and `sh test_apps/build.sh` must both pass. Fix the `linker*.lf.in` files if upstream renamed a function.
