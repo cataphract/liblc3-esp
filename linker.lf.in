@@ -38,3 +38,5 @@ entries:
     sns:log2_fx (noflash)
     sns:enumerate (noflash)
     sns:enum_mvpq (noflash)
+    if LC3_S3_VECTOR = y:
+        dec:lc3_s3_idct16 (noflash)

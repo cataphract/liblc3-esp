@@ -19,6 +19,9 @@
 
 #include "tns.h"
 #include "tables.h"
+#if LC3_S3_VECTOR
+#include "dec.h"
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -541,7 +544,11 @@ void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
                 >> (nfilters - 1);
     int i0, ie = 3*(1 + dt);
 
+#if LC3_S3_VECTOR
+    int32_t sb[9] = { 0 }, *s = sb + 1;
+#else
     int32_t s[8] = { 0 };
+#endif
 
     for (int f = 0; f < nfilters; f++) {
         int m = data->rc_order[f];
@@ -558,6 +565,12 @@ void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
             int32_t v = (int32_t)q_inv[LC3_ABS(r)] << 16;
             rc[k] = r < 0 ? -v : v;
         }
+
+#if LC3_S3_VECTOR
+        if (ie > i0)
+            lc3_s3_tns_filter(x + i0, ie - i0, s, rc, m);
+        i0 = ie;
+#endif
 
         for (int i = i0; i < ie; i++) {
             int32_t xi = x[i];

@@ -20,6 +20,9 @@
 
 #include "sns.h"
 #include "tables.h"
+#if LC3_S3_VECTOR
+#include "dec.h"
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -1477,7 +1480,11 @@ static void unquantize_fx(int lfcb_idx, int hfcb_idx,
     for (int i = 0; i < 16; i++)
         u[i] = c[i] * k;
 
+#if LC3_S3_VECTOR
+    lc3_s3_idct16(u, scf, dct16_q32);
+#else
     dct16_fx(u, scf, true);
+#endif
 
     for (int i = 0; i < 8; i++)
         scf[i] += lfcb[i];
@@ -1740,6 +1747,11 @@ void lc3_sns_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
 
     /* --- Gains: t = scf + g_log2 in Q19, integer part n,
      *     6 bits of segment and 13 bits of fraction --- */
+
+#if LC3_S3_VECTOR
+    lc3_s3_sns_gains(scf, nb, g_log2, exp2_q30, n, m);
+    return;
+#endif
 
     for (int ib = 0; ib < nb; ib++) {
         int32_t t = scf[ib] + g_log2;

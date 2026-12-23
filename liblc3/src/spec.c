@@ -21,6 +21,9 @@
 #include "bits.h"
 #include "tables.h"
 #include "tables_fx.h"
+#if LC3_S3_VECTOR
+#include "dec.h"
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -1793,6 +1796,12 @@ static int get_quantized_dfx(lc3_bits_t *bits,
     bool high_rate = resolve_modes(sr, nbytes, NULL);
     int ne = lc3_ne(dt, sr);
 
+#if LC3_S3_VECTOR
+    int ret = lc3_s3_get_quantized(bits, high_rate, nq, ne, lsb_mode, x, nf_seed);
+    if (ret <= 0)
+        return ret;
+#endif
+
     unsigned seed = 0;
     uint8_t state = 0;
     struct dfx_reader r;
@@ -1927,6 +1936,10 @@ static void fill_noise_dfx(enum lc3_dt dt, enum lc3_bandwidth bw,
     int w = 1 + (dt >= LC3_DT_7M5) + (dt>= LC3_DT_10M);
 
     int32_t s = 8 - nf;
+#if LC3_S3_VECTOR
+    lc3_s3_fill_noise(x, 6 * (1 + dt) - w, LC3_MIN(nq, bw_stop), bw_stop, w, s, nf_seed);
+    return;
+#endif
     int i, z = 0;
 
     for (i = 6 * (1 + dt) - w; i < LC3_MIN(nq, bw_stop); i++) {
