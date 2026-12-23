@@ -668,6 +668,59 @@ FUNC lc3_s3_mdct_win1
     retw.n
 END lc3_s3_mdct_win1
 
+/* void lc3_s3_copy2(const int16_t *x, int16_t *y, int n8): y[i] = x[2 i], 8 n8 values, y aligned to 8 */
+FUNC lc3_s3_copy2
+    entry   a1, 32
+    ee.ld.128.usar.ip q0, a2, 16
+    loopnez a4, .Lcopy2
+    ee.vld.128.ip q1, a2, 16
+    ee.vld.128.ip q2, a2, 16
+    ee.src.q q0, q0, q1
+    ee.src.q q1, q1, q2
+    ee.vunzip.16 q0, q1
+    ee.vst.l.64.ip q0, a3, 8
+    ee.vst.h.64.ip q0, a3, 8
+    ee.orq  q0, q2, q2
+.Lcopy2:
+    retw.n
+END lc3_s3_copy2
+
+/* void lc3_s3_reverse(const int16_t *x, int stride, int16_t *y, int n8): y[i] = x[(8 n8 - 1 - i) stride], 8 n8 values
+ * for a stride of 1 or 2, y aligned to 16 */
+FUNC lc3_s3_reverse
+    entry   a1, 32
+    slli    a6, a5, 4
+    beqi    a3, 2, 1f
+    add.n   a2, a2, a6              /* x + 8 n8, downwards */
+    ee.ld.128.usar.ip q3, a2, -16
+    loopnez a5, .Lrev1
+    ee.vld.128.ip q2, a2, -16
+    nop
+    ee.src.q q0, q2, q3
+    ee.vzip.16 q0, q1               /* the values in the even lanes, as with a stride of 2 */
+    ee.vzip.16 q1, q0
+    ee.vzip.16 q0, q1
+    ee.vzip.16 q1, q0
+    ee.vst.128.ip q1, a4, 16
+    ee.orq  q3, q2, q2
+.Lrev1:
+    retw.n
+1:  addx2   a2, a6, a2
+    ee.ld.128.usar.ip q3, a2, -16
+    loopnez a5, .Lrev2
+    ee.vld.128.ip q2, a2, -16
+    ee.vld.128.ip q4, a2, -16
+    ee.src.q q1, q2, q3
+    ee.src.q q0, q4, q2
+    ee.vzip.16 q1, q0
+    ee.vzip.16 q0, q1
+    ee.vzip.16 q1, q0
+    ee.vst.128.ip q1, a4, 16
+    ee.orq  q3, q4, q4
+.Lrev2:
+    retw.n
+END lc3_s3_reverse
+
 /* void lc3_s3_imdct_window(const int32_t *x, const int32_t *win, int s, int32_t *d, int32_t *y, int n, int nd):
  * imdct_window() for a right shift s > 0, 2 n samples */
 FUNC lc3_s3_imdct_window
@@ -752,20 +805,28 @@ FUNC lc3_s3_imdct_window
     loopnez a14, .Liw4
     addi.n  a4, a4, -8
     addi.n  a6, a6, -8
-    .irp o, 0, 4
-    l32i.n  a9, a2, \o
-    l32i.n  a10, a4, 4 - \o
-    l32i.n  a11, a3, \o
+    l32i.n  a9, a2, 0
+    l32i.n  a10, a4, 4
+    l32i.n  a11, a3, 0
+    l32i.n  a12, a2, 4
     mulsh   a10, a9, a10
     mulsh   a11, a9, a11
-    nop
+    l32i.n  a9, a4, 0
+    l32i.n  a13, a3, 4
     add.n   a10, a10, a15
+    mulsh   a9, a12, a9
+    mulsh   a13, a12, a13
     sra     a10, a10
     add.n   a11, a11, a15
     sra     a11, a11
-    s32i.n  a10, a8, \o
-    s32i.n  a11, a6, 4 - \o
-    .endr
+    add.n   a9, a9, a15
+    sra     a9, a9
+    add.n   a13, a13, a15
+    sra     a13, a13
+    s32i.n  a10, a8, 0
+    s32i.n  a11, a6, 4
+    s32i.n  a9, a8, 4
+    s32i.n  a13, a6, 0
     addi.n  a2, a2, 8
     addi.n  a3, a3, 8
     addi.n  a8, a8, 8

@@ -13,6 +13,8 @@ void lc3_s3_fft_bf4_2(int32_t *x, const uint16_t *loc, const int32_t *tw, int st
 void lc3_s3_fft_bf4_last(const int32_t *x, const uint16_t *loc, const int32_t *tw, int a, int32_t *y);
 void lc3_s3_fft_bf2_last(const int32_t *x, const uint16_t *loc, const int32_t *tw, int a, int32_t *y);
 
+void lc3_s3_copy2(const int16_t *x, int16_t *y, int n8);
+void lc3_s3_reverse(const int16_t *x, int stride, int16_t *y, int n8);
 void lc3_s3_mdct_win2(const int16_t *a, const int16_t *b, const int16_t *w, int32_t *y, int inc, int n8, int32_t *mm);
 void lc3_s3_mdct_win1(const int16_t *a, const int16_t *w, int32_t *y, int inc, int n8, int32_t *mm);
 void lc3_s3_mdct_pre_fft(int32_t *x, const int32_t *rot, int n, int sh);

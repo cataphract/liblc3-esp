@@ -515,16 +515,32 @@ static inline __attribute__((always_inline)) int mdct_window_s3(
 
     /* the samples before those of the delay line, in the second half of y */
     i16a *s = (i16a *)(y + 2*n - n8 / 2);
+    int i = e;
     memcpy(s, d + n, e * sizeof(*s));
-    for (int i = e; i < n; i++, x += stride)
-        s[i] = *x;
+    if (stride == 2 && !(e & 3)) {
+        lc3_s3_copy2(x, (int16_t *)s + e, (n - e) / 8);
+        i += (n - e) & ~7;
+    }
+    for ( ; i < n; i++)
+        s[i] = x[(i - e) * stride];
+    x += (n - e) * stride;
     lc3_s3_mdct_win2(d, (const int16_t *)s, w, y, 16, n8 / 8, mm);
     w += 2 * n8;
 
-    for (int i = n - 1; i >= 0; i--, x += stride)
-        d[i] = *x;
+    i = 0;
+    if (stride <= 2) {
+        for ( ; (uintptr_t)(d + i) & 15; i++)
+            d[i] = x[(n - 1 - i) * stride];
+        int nb = (n - i) / 8;
+        lc3_s3_reverse(x + (n - i - 8*nb) * stride, stride, d + i, nb);
+        i += 8*nb;
+    }
+    for ( ; i < n; i++)
+        d[i] = x[(n - 1 - i) * stride];
+    x += n * stride;
+
     s = (i16a *)(y + n);
-    for (int i = 0; i < e; i++, x += stride)
+    for (i = 0; i < e; i++, x += stride)
         s[i] = d[n + i] = *x;
 
     /* a last block of 4 values: the kernel writes 4 more, below the second half */
@@ -534,7 +550,7 @@ static inline __attribute__((always_inline)) int mdct_window_s3(
     *(block_t *)(y + n - 4) = keep;
 
     uint32_t m = 1;
-    for (int i = 0; i < 4; i++)
+    for (i = 0; i < 4; i++)
         m |= (uint32_t)mm[i] | (uint32_t)~mm[4 + i];
 
     int sh = __builtin_clz(m) - 10;
