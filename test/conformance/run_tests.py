@@ -22,7 +22,7 @@ SCRIPT = "conformanceCheck.py"
 COMMANDS = {
     "encoder": WORK + '/bin/elc3 -b {bitrate} -m {frame_ms} {options} "{input}" "{output}"',
     "decoder": WORK + '/bin/dlc3 {options} "{input}" "{output}"',
-    "peaq_bin": 'peaq --advanced "{reference}" "{test}"',
+    "peaq_bin": '/repo/test/conformance/peaq_retry.sh --advanced "{reference}" "{test}"',
     "peaq_odg_regex": r"Objective Difference Grade:\s+(-?\d+\.\d+)",
 }
 MODES = {"ENC": "encode", "DEC": "decode", "EDC": "encdec"}
@@ -51,8 +51,12 @@ def main():
     os.makedirs(run_dir)
     print(f"{len(tests)} tests, {jobs} in parallel; {skipped} at 44.1 kHz left out (elc3 and dlc3 do not take that rate)",
           flush=True)
+    hangs = os.environ["PEAQ_HANG_LOG"] = run_dir + "/peaq_hangs.log"
     with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
         results = list(pool.map(lambda t: run_test(package, run_dir, t), tests))
+    if os.path.exists(hangs):
+        with open(hangs) as f:
+            print(f"peaq hung and was killed {len(f.readlines())} times, see {hangs}")
     return report(results, run_dir)
 
 

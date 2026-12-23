@@ -44,4 +44,6 @@ SoX and the EBU SQAM recordings, about 200 MB.
 * PEAQ is GstPEAQ in its advanced version. The limit stays at the 0.06 ODG of the script; its readme allows 0.07 with
   GstPEAQ.
 * The tests at 44.1 kHz are left out: `elc3` and `dlc3` do not take that rate.
+* `peaq` sometimes hangs. `peaq_retry.sh` kills a run after two minutes and repeats it, up to three runs; the report says
+  how often it happened.
 * A test that does not complete (wine sometimes loses a process) is repeated once.
