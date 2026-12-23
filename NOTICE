@@ -26,6 +26,7 @@ Modified upstream files, all under liblc3/:
 Added files, Copyright 2026 cataphract, Apache-2.0:
   liblc3/src/mdct_fx.c, liblc3/src/mdct_fx.h   integer MDCT and inverse MDCT
   liblc3/src/tables_fx.c, liblc3/src/tables_fx.h   compact arithmetic-coder tables
+  s3/mdct_s3.S, s3/mdct_s3.h   kernels of the integer MDCT for the ESP32-S3
   CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_tns.lf.in, linker_ltpf.lf.in, linker_dec.lf.in,
   s3/tns_ltpf.S, s3/tns_ltpf.h   vector code for the ESP32-S3
   include/lc3_fast.h, test/, test_apps/, docs/
