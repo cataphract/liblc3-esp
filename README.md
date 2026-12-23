@@ -8,15 +8,37 @@ listed in [NOTICE](NOTICE).
 
 ## Use
 
-Add the component with the ESP Component Manager; `--git-ref` is a tag or a
-full commit hash of this repository:
+Add the released component,
+[cataphract/liblc3](https://components.espressif.com/components/cataphract/liblc3)
+in the ESP Component Registry:
+
+```sh
+idf.py add-dependency "cataphract/liblc3^2.0.0"
+```
+
+This writes the dependency to `main/idf_component.yml` (`--path` selects
+another component); written by hand:
+
+```yaml
+dependencies:
+  cataphract/liblc3: "^2.0.0"
+```
+
+The component that calls the codec lists `liblc3` in its `REQUIRES` (or
+`PRIV_REQUIRES`):
+
+```cmake
+idf_component_register(SRCS "main.c" REQUIRES liblc3)
+```
+
+To use an unreleased version, take it from this repository instead;
+`--git-ref` is a tag or a full commit hash:
 
 ```sh
 idf.py add-dependency --git https://github.com/cataphract/liblc3-esp.git --git-ref <tag or commit> lc3
 ```
 
-This writes the dependency to `main/idf_component.yml` (`--path` selects
-another component); written by hand:
+or by hand:
 
 ```yaml
 dependencies:
@@ -25,12 +47,8 @@ dependencies:
     version: <tag or commit>
 ```
 
-The component that calls the codec lists `lc3` in its `REQUIRES` (or
-`PRIV_REQUIRES`):
-
-```cmake
-idf_component_register(SRCS "main.c" REQUIRES lc3)
-```
+The dependency is named `lc3` here, so `REQUIRES` lists `lc3` instead of
+`liblc3`.
 
 Enable `CONFIG_LC3_ENCODER` and/or `CONFIG_LC3_DECODER` and use the API of
 `lc3.h`. The fast encoder and decoder are the default; the two switches of
