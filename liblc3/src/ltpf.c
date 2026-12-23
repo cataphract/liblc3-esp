@@ -1254,6 +1254,9 @@ void lc3_ltpf_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 static void resample_12k8_fx(enum lc3_srate sr,
     struct lc3_ltpf_hp50_state *hp50, const int16_t *x, int16_t *y, int n);
 static void scale_down_fx(int16_t *x, int n, int nbits);
+static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits);
+static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n);
+static void dot3_fx(const int16_t *a, const int16_t *b, int n, int32_t y[3]);
 static bool detect_pitch_fx(struct lc3_ltpf_analysis_fx *ltpf, const int16_t *x, int n, int *tc);
 static int refine_pitch_fx(const int16_t *x, int n, int tc, int *pitch);
 static int32_t dot_fx(const int16_t *a, const int16_t *b, int n);
@@ -1281,14 +1284,14 @@ bool lc3_ltpf_analyse_fx(
 
     int16_t *x_12k8 = w + nh - (dt == LC3_DT_7M5 ? 44 : 24);
 
-    resample_6k4(x_12k8 - 2*114, x_6k4 - 114, 114 + n/2);
+    uint32_t t_6k4 = resample_6k4_fx(x_12k8 - 2*114, x_6k4 - 114, 114 + n/2);
     x_6k4[-116] = x_6k4[-115] = 0;
 
     /* --- Pitch detection --- */
 
     int tc, pitch = 0, nc = 0;
 
-    scale_down_fx(x_6k4 - 114, 114 + n/2, 12);
+    shift_down_fx(x_6k4 - 114, 114 + n/2, t_6k4, 12);
     bool pitch_present = detect_pitch_fx(ltpf, x_6k4, n/2, &tc);
 
     if (pitch_present) {
@@ -1298,7 +1301,9 @@ bool lc3_ltpf_analyse_fx(
         interpolate(x_12k8, n, 0, u);
         interpolate(x_12k8 - (pitch >> 2), n, pitch & 3, v);
 
-        nc = normalize_fx(dot_fx(u, v, n), dot_fx(u, u, n), dot_fx(v, v, n));
+        int32_t d[3];
+        dot3_fx(u, v, n, d);
+        nc = normalize_fx(d[0], d[1], d[2]);
     }
 
     /* --- Activation: 0.94, 0.9, 0.84 and 0.1 in Q15 --- */
@@ -1351,11 +1356,27 @@ static void resample_12k8_fx(enum lc3_srate sr,
 
     x -= w - 1;
 
+    int hp = 1 << (log2_p - 1), w2 = w >> 1;
+
     for (int i = 0; n > 0; n--, i += step) {
-        const int16_t *hn = h + (i & ((1 << log2_p) - 1)) * w, *he = hn + w;
+        int ph = i & ((1 << log2_p) - 1);
+        const int16_t *hn = h + ph * w, *he = hn + w;
         const int16_t *xn = x + (i >> log2_p);
         int32_t un = 0;
 
+        /* the phases 0 and p/2 are symmetric: the first about the tap w/2 - 1, with a null last tap */
+        if (!(ph & (hp - 1))) {
+            const int16_t *xe = xn + w - 1 - !ph;
+            uint32_t us = ph ? 0 : -(uint32_t)(xn[w2 - 1] * hn[w2 - 1]);
+            for (he = hn + w2; hn < he; hn += 5, xn += 5, xe -= 5) {
+                us += (uint32_t)((xn[0] + xe[ 0]) * hn[0]);
+                us += (uint32_t)((xn[1] + xe[-1]) * hn[1]);
+                us += (uint32_t)((xn[2] + xe[-2]) * hn[2]);
+                us += (uint32_t)((xn[3] + xe[-3]) * hn[3]);
+                us += (uint32_t)((xn[4] + xe[-4]) * hn[4]);
+            }
+            un = (int32_t)us;
+        } else
         for ( ; hn < he; hn += 10, xn += 10) {
             un += xn[0] * hn[0]; un += xn[1] * hn[1];
             un += xn[2] * hn[2]; un += xn[3] * hn[3];
@@ -1374,14 +1395,63 @@ static void resample_12k8_fx(enum lc3_srate sr,
  */
 static void scale_down_fx(int16_t *x, int n, int nbits)
 {
+    typedef uint32_t __attribute__((may_alias)) u32a_t;
     uint32_t t = 0;
-    for (int i = 0; i < n; i++)
-        t |= (uint32_t)(x[i] ^ (x[i] >> 15));
+    int i = 0;
 
+    /* x ^ 2x has its highest bit one above that of the magnitude; two samples a word */
+    if ((uintptr_t)x & 2)
+        t = (uint32_t)(x[0] ^ (x[0] << 1)), i = 1;
+    for ( ; i + 4 <= n; i += 4) {
+        uint32_t a = *(const u32a_t *)(x + i), b = *(const u32a_t *)(x + i + 2);
+        t |= (a ^ (a << 1)) | (b ^ (b << 1));
+    }
+    for ( ; i < n; i++)
+        t |= (uint32_t)(x[i] ^ (x[i] << 1));
+
+    shift_down_fx(x, n, ((t | t >> 16) & 0xfffe) >> 1, nbits);
+}
+
+/**
+ * The same, from a value t that has the highest bit of the largest magnitude
+ */
+static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits)
+{
     int sh = t >> nbits ? 32 - nbits - __builtin_clz(t) : 0;
     if (sh)
         for (int i = 0; i < n; i++)
             x[i] = (x[i] + (1 << (sh - 1))) >> sh;
+}
+
+/**
+ * Resampling to 6.4 KHz, as resample_6k4()
+ * return          A value with the highest bit of the largest magnitude
+ */
+static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n)
+{
+    const int16_t *ye = y + n;
+    uint32_t t = 0;
+
+    for (x--; y < ye; x += 2) {
+        int32_t v = (x[0] * 18477 + (x[-1] + x[1]) * 15424 + (x[-2] + x[2]) * 8105) >> 16;
+        *(y++) = v;
+        t |= (uint32_t)(v ^ (v << 1));
+    }
+
+    return (t & 0xfffe) >> 1;
+}
+
+/**
+ * Dot products a.b, a.a and b.b
+ */
+static void dot3_fx(const int16_t *a, const int16_t *b, int n, int32_t y[3])
+{
+    int32_t ab = 0, aa = 0, bb = 0;
+    for (const int16_t *ae = a + n; a < ae; a++, b++) {
+        int32_t u = *a, v = *b;
+        ab += u * v, aa += u * u, bb += v * v;
+    }
+    y[0] = ab, y[1] = aa, y[2] = bb;
 }
 
 /**
@@ -1520,7 +1590,10 @@ static int refine_pitch_fx(const int16_t *x, int n, int tc, int *pitch)
     int r0 = LC3_MAX( 32, 2*tc - 4);
     int nr = LC3_MIN(228, 2*tc + 4) - r0 + 1;
 
-    correlate_fx(x, x - (r0 - 4), n, r, nr + 8);
+    correlate_fx(x, x - (r0 - 4), n, r, (nr + 8) & ~3);
+    if ((nr + 8) & 3)
+        for (int i = (nr + 8) & ~3; i < nr + 8; i++)
+            r[i] = dot_fx(x, x - (r0 - 4) - i, n);
 
     uint32_t t = 1;
     for (int i = 0; i < nr + 8; i++)

@@ -1182,7 +1182,7 @@ static int32_t fx_db32_q16(uint32_t v)
  * Global gain estimation, integer (see estimate_gain), of the spectrum x in Q(4+h)
  */
 static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x, int h,
-    int nbytes, int nbits_budget, float nbits_off, int g_off, bool *reset_off, int *g_min)
+    int nbytes, int nbits_budget, int32_t nbits_off, int g_off, bool *reset_off, int *g_min)
 {
     (void)nbytes;
     int n4 = lc3_ne(dt, sr) / 4;
@@ -1204,7 +1204,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
         e_sum += e[i] >> 4;
     }
 
-    int nbits = nbits_budget + nbits_off + 0.5f;
+    int nbits = nbits_budget + ((nbits_off + (1 << 23)) >> 24);
     int g_int = 255 - g_off;
 
     const int k_20_28 = 20.f/28 * 0x1p16f + 0.5f;
@@ -1571,9 +1571,11 @@ void lc3_spec_analyze_fx(
         lc3_bwdet_get_nbits(sr) - lc3_ltpf_get_nbits(pitch) -
         lc3_sns_get_nbits() - lc3_tns_get_nbits(tns) - nbits_gain - nbits_nf;
 
-    float nbits_off = spec->nbits_off + spec->nbits_spare;
-    nbits_off = fminf(fmaxf(nbits_off, -40), 40);
-    nbits_off = 0.8f * spec->nbits_off + 0.2f * nbits_off;
+    /* in Q24: off = 0.8 off0 + 0.2 clip(off0 + spare, -40, 40). |off0| <= 40, so a spare beyond 80 changes nothing */
+    int32_t nbits_off0 = spec->nbits_off_fx;
+    int32_t nbits_off = nbits_off0 + LC3_CLIP(spec->nbits_spare, -80, 80) * (1 << 24);
+    nbits_off = LC3_CLIP(nbits_off, -40 * (1 << 24), 40 * (1 << 24));
+    nbits_off = (int32_t)(((int64_t)nbits_off0 * 3435973837LL + (int64_t)nbits_off * 858993459LL) >> 32);
 
     int g_off = resolve_gain_offset(sr, nbytes);
 
@@ -1583,7 +1585,7 @@ void lc3_spec_analyze_fx(
     int nbits = quantize_nbits_fx(dt, sr, nbytes, g_int,
         x, h, q, &side->nq, nbits_budget, &side->lsb_mode);
 
-    spec->nbits_off = reset_off ? 0 : nbits_off;
+    spec->nbits_off_fx = reset_off ? 0 : nbits_off;
     spec->nbits_spare = reset_off ? 0 : nbits_budget - nbits;
 
     int g_adj = adjust_gain(dt, sr,

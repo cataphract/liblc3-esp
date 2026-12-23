@@ -581,12 +581,12 @@ void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
  *  Integer analysis (fast encoder, lc3_fast_encode 1)
  * -------------------------------------------------------------------------- */
 
-static void autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9]);
+static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint32_t *mag);
 static int32_t reflection_fx(int32_t r[9], int32_t rc[8]);
 static void weight_reflection_fx(int32_t err, int32_t rc[8]);
 static int quantize_rc_fx(const int32_t rc[8], int rc_q[8]);
 static int headroom_shift_fx(const int32_t *x, int n);
-static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int32_t s[8]);
+static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int32_t s[8], int sh);
 
 /**
  * TNS analysis on int32 coefficients, as lc3_tns_analyze(), 7.5 and 10 ms.
@@ -612,13 +612,15 @@ void lc3_tns_analyze_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
     x = x0;
 
     int n[2] = { 0, 0 };
+    uint32_t mag = 0;
+    bool mag_ok = true;
     for (int f = 0; f < data->nfilters; f++, len += 3) {
         n[f] = len[0] + len[1] + len[2];
 
         data->rc_order[f] = 0;
         if (!nn_flag) {
             int32_t r[9], rc[8];
-            autocorr_fx(x, len, r);
+            mag_ok &= autocorr_fx(x, len, r, &mag);
 
             /* prediction gain 1 / err: a filter above 1.5, LPC weighting below 2 */
             int32_t err = reflection_fx(r, rc);
@@ -637,25 +639,18 @@ void lc3_tns_analyze_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
 
     /* the filters share their state, hence the scale */
     int32_t s[8] = { 0 };
-    int nx = n[0] + n[1], sh = headroom_shift_fx(x0, nx);
-    for (int i = 0; i < nx; i++)
-        x0[i] = sh > 0 ? x0[i] >> sh : (int32_t)((uint32_t)x0[i] << -sh);
+    int nx = n[0] + n[1];
+    int sh = mag_ok ? (mag ? 9 - __builtin_clz(mag) : 0) : headroom_shift_fx(x0, nx);
 
     x = x0;
     for (int f = 0; f < data->nfilters; f++) {
         if (data->rc_order[f])
-            forward_filtering_fx(x, n[f], data->rc[f], data->rc_order[f], s);
+            forward_filtering_fx(x, n[f], data->rc[f], data->rc_order[f], s, sh);
+        else if (sh > 0)
+            for (int i = 0; i < n[f]; i++)
+                x[i] &= -(1 << sh);
         x += n[f];
     }
-
-    if (sh < 0) {
-        int32_t rnd = 1 << (-sh - 1);
-        for (int i = 0; i < nx; i++)
-            x0[i] = (x0[i] + rnd) >> -sh;
-    } else if (sh)
-        for (int i = 0; i < nx; i++)
-            x0[i] = x0[i] > INT32_MAX >> sh ? INT32_MAX :
-                    x0[i] < -(INT32_MAX >> sh) ? -INT32_MAX : (int32_t)((uint32_t)x0[i] << sh);
 }
 
 /* a * b in Q31 */
@@ -715,7 +710,7 @@ static inline void autocorr_4_fx(const int16_t *y, int n, int k, int32_t c[4])
  * autocorrelation divided by the energy, times the lag window, in Q30
  * (r[0] = 1). The lags are 0 when a subdivision is null.
  */
-static void autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9])
+static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint32_t *mag)
 {
     /* lag_window[k] / 3 in Q31 */
     static const int32_t window[9] = {
@@ -734,6 +729,7 @@ static void autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9])
         uint32_t t = 0;
         for (int i = 0; i < n; i++)
             t |= (uint32_t)(x[i] ^ (x[i] >> 31));
+        *mag |= t;
         int sh = t >> 12 ? 20 - __builtin_clz(t) : 0;
         int32_t rnd = sh ? 1 << (sh - 1) : 0, e = 0;
         for (int i = 0; i < n; i++) {
@@ -748,7 +744,8 @@ static void autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9])
         if (!e) {
             for (int k = 1; k < 9; k++)
                 r[k] = 0;
-            break;
+            r[0] = 1 << 30;
+            return s == 2;
         }
 
         int e_sh = __builtin_clz(e) - 1;
@@ -765,6 +762,7 @@ static void autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9])
     }
 
     r[0] = 1 << 30;
+    return true;
 }
 
 /**
@@ -882,7 +880,7 @@ static int headroom_shift_fx(const int32_t *x, int n)
  * s               State of the lattice, shared by the 2 filters of a frame (null
  *                 for the first one, so are the stages it does not use)
  */
-static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int32_t s[8])
+static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int32_t s[8], int sh)
 {
     static const int16_t q_inv[] = {
         0x0000, 0x1785, 0x2e3d, 0x4362,
@@ -901,8 +899,11 @@ static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int3
     int32_t r0 = rc[0], r1 = rc[1], r2 = rc[2], r3 = rc[3];
     int32_t r4 = rc[4], r5 = rc[5], r6 = rc[6], r7 = rc[7];
 
+    int shr = sh > 0 ? sh : 0, shl = sh < 0 ? -sh : 0;
+    int32_t rnd = shl ? 1 << (shl - 1) : 0, lim = INT32_MAX >> shr;
+
     for (int32_t *xe = x + n; x < xe; x++) {
-        int32_t xi = *x, u = xi, v;
+        int32_t xi = (int32_t)((uint32_t)(*x >> shr) << shl), u = xi, v;
 
         #define STAGE(s, r) \
             v = s + tns_mul31(r, xi), xi += tns_mul31(r, s), s = u, u = v
@@ -913,7 +914,8 @@ static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int3
 
         #undef STAGE
 
-        *x = xi;
+        *x = xi > lim ? INT32_MAX : xi < -lim ? -INT32_MAX :
+            (int32_t)((uint32_t)((xi + rnd) >> shl) << shr);
     }
 
     s[0] = s0, s[1] = s1, s[2] = s2, s[3] = s3;

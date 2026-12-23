@@ -153,8 +153,15 @@ typedef struct lc3_ltpf_analysis_fx {
     bool active, idle;
 } lc3_ltpf_analysis_fx_t;
 
+/* nbits_off_fx is the smoothed offset of the fast encoder, in Q24. It shares the memory of nbits_off only when there is
+ * no reference encoder to switch to between two frames. */
 typedef struct lc3_spec_analysis {
+#if LC3_STATE_COMPACT
+    union { float nbits_off; int32_t nbits_off_fx; };
+#else
     float nbits_off;
+    int32_t nbits_off_fx;
+#endif
     int nbits_spare;
 } lc3_spec_analysis_t;
 
