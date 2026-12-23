@@ -13,7 +13,7 @@ Add the released component,
 in the ESP Component Registry:
 
 ```sh
-idf.py add-dependency "cataphract/liblc3^1.1.3"
+idf.py add-dependency "cataphract/liblc3^2.0.0"
 ```
 
 This writes the dependency to `main/idf_component.yml` (`--path` selects
@@ -21,7 +21,7 @@ another component); written by hand:
 
 ```yaml
 dependencies:
-  cataphract/liblc3: "^1.1.3"
+  cataphract/liblc3: "^2.0.0"
 ```
 
 The component that calls the codec lists `liblc3` in its `REQUIRES` (or
