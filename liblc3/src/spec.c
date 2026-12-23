@@ -1142,29 +1142,12 @@ void lc3_spec_analyze_fx_ready(void)
         fx_init();
 }
 
-/* 10 * log10(v / 256) in Q16 (v = sum of squares of Q4 values = 256 * the float sum); 0 gives -100 dB */
-static int32_t fx_db_q16(uint64_t v)
-{
-    if (!v)
-        return -100 * 65536;
-
-    uint32_t hi = (uint32_t)(v >> 32);
-    int l = hi ? 63 - __builtin_clz(hi) : 31 - __builtin_clz((uint32_t)v);
-    uint32_t h = (uint32_t)((v << (63 - l)) >> 32);
-    uint32_t n = (h >> 26) & 31, frac = (h >> 10) & 0xFFFF;
-    int32_t lm = (int32_t)fx_log2m[n] +
-        (int32_t)(((int64_t)((int32_t)fx_log2m[n+1] - (int32_t)fx_log2m[n]) * frac) >> 16);
-    int64_t l2 = ((int64_t)l << 16) + lm;
-
-    return (int32_t)((l2 * 197284) >> 16) - 1578276;
-}
-
 static inline int32_t fx_abs(int32_t v) { return v < 0 ? -v : v; }
 
 /* high 32 bits of an unsigned 32 x 32 product (one mulhu on RV32IM) */
 static inline uint32_t fx_mulhu(uint32_t a, uint32_t b) { return (uint32_t)(((uint64_t)a * b) >> 32); }
 
-/* fx_db_q16() of a 32-bit value, in 32-bit arithmetic (the same result) */
+/* 10 * log10(v / 256) in Q16 (v = sum of squares of Q4 values = 256 * the float sum); 0 gives -100 dB */
 static int32_t fx_db32_q16(uint32_t v)
 {
     if (!v)

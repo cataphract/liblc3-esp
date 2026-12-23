@@ -9,6 +9,7 @@
 # in these builds or in c6_encode (default and without CONFIG_LC3_ENCODER_LTPF). "--update" writes the measured sizes to that file.
 # Needs an ESP-IDF 5.5.6 environment (idf.py in PATH, IDF_PATH set). Run from anywhere:  sh test_apps/build.sh
 set -e
+export LC3_WERROR=1   # warnings of the library and of the test apps are errors
 HERE=$(cd "$(dirname "$0")" && pwd)
 APP="$HERE/c6_encode"
 BUILD="${BUILD_DIR:-$APP/build}"

@@ -30,7 +30,7 @@ L="$ROOT/liblc3"
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
-FLAGS="-O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=1"   # the reference paths on: the fast paths are judged against them
+FLAGS="-O2 -Wall -Wextra ${WERROR--Werror} -DLC3_PLUS=0 -DLC3_PLUS_HR=0 -DLC3_REFERENCE_PATHS=1"   # the reference paths on: the fast paths are judged against them
 SRCS=$(ls "$L"/src/*.c)
 
 gcc $FLAGS -I"$L/include" -I"$L/src" "$HERE/mdct_accuracy.c" $SRCS -lm -o "$W/mdct_accuracy"
@@ -59,7 +59,7 @@ echo "NEGATIVE CONTROL: degraded encoder correctly rejected ($(grep 'QUALITY GAT
 
 mkdir "$W/up"
 git -C "$ROOT" archive "$UPSTREAM_BASE" include src | tar -x -C "$W/up"
-gcc $FLAGS -I"$W/up/include" -I"$W/up/src" "$HERE/encode_dump.c" $(ls "$W/up"/src/*.c) -lm -o "$W/dump_up"
+gcc $FLAGS -w -I"$W/up/include" -I"$W/up/src" "$HERE/encode_dump.c" $(ls "$W/up"/src/*.c) -lm -o "$W/dump_up"
 ours=$("$W/dump_ours" 0)
 up=$("$W/dump_up" 0)
 if [ "$ours" != "$up" ]; then
@@ -71,7 +71,7 @@ fast=$("$W/dump_ours" 1)
 [ "$fast" != "$ours" ] || { echo "lc3_fast_encode 1 hash equals 0: the bit-exactness check is blind"; exit 1; }
 
 "$W/decode_accuracy"
-gcc $FLAGS -I"$W/up/include" -I"$W/up/src" "$HERE/decode_dump.c" $(ls "$W/up"/src/*.c) -lm -o "$W/ddump_up"
+gcc $FLAGS -w -I"$W/up/include" -I"$W/up/src" "$HERE/decode_dump.c" $(ls "$W/up"/src/*.c) -lm -o "$W/ddump_up"
 ours=$("$W/ddump_ours" 0)
 up=$("$W/ddump_up")
 if [ "$ours" != "$up" ]; then
