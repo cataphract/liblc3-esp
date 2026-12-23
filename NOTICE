@@ -9,14 +9,14 @@ This product includes software developed by Google LLC: liblc3, the Low Complexi
 Changes made to liblc3 (Apache-2.0 section 4(b); each file also carries a "Modified by cataphract" line at the top):
 
 Modified upstream files, all under liblc3/:
-  include/lc3_private.h   decoder state of the fast decoder; the macros LC3_REFERENCE_PATHS, LC3_ENCODER,
-                          LC3_DECODER
-  src/lc3.c               fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); the three macros leave
-                          out the reference paths, the encoder, the decoder
+  include/lc3_private.h   decoder state of the fast decoder; encoder state of the fast encoder; the macros LC3_REFERENCE_PATHS, LC3_ENCODER,
+                          LC3_DECODER, LC3_ENCODER_LTPF
+  src/lc3.c               fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); the four macros leave
+                          out the reference paths, the encoder, the decoder, the LTPF analysis of the fast encoder
   src/spec.c, src/spec.h  integer spectrum analysis and coding; integer spectrum decoding
   src/sns.c, src/sns.h    integer SNS analysis; integer SNS synthesis
-  src/tns.c, src/tns.h    integer TNS synthesis
-  src/ltpf.c, src/ltpf.h  integer LTPF synthesis with Q31 filter tables
+  src/tns.c, src/tns.h    integer TNS synthesis and analysis
+  src/ltpf.c, src/ltpf.h  integer LTPF synthesis with Q31 filter tables; integer LTPF analysis
   src/plc.c, src/plc.h    integer PLC synthesis
   src/attdet.c, src/attdet.h  attack detector of the fast encoder
   src/bits.h              arithmetic coder on local state and compact tables
@@ -25,8 +25,8 @@ Modified upstream files, all under liblc3/:
 Added files, Copyright 2026 cataphract, Apache-2.0:
   liblc3/src/mdct_fx.c, liblc3/src/mdct_fx.h   integer MDCT and inverse MDCT
   liblc3/src/tables_fx.c, liblc3/src/tables_fx.h   compact arithmetic-coder tables
-  CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_dec.lf.in, include/lc3_fast.h, test/, test_apps/,
-  docs/
+  CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_tns.lf.in, linker_ltpf.lf.in, linker_dec.lf.in,
+  include/lc3_fast.h, test/, test_apps/, docs/
 
 Audio excerpts in test/perceptual/excerpts/ and test/bench_data/ (test material only, not part of the library; not covered by the
 Apache-2.0 licence of the code).

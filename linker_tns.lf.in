@@ -1,0 +1,11 @@
+# CONFIG_LC3_ENCODER_TNS_IN_IRAM: keep the temporal noise shaping (TNS) of the fast encoder in internal RAM.
+# The archive name is filled in by CMakeLists.txt (configure_file); entries are <object>:<function>.
+[mapping:lc3_enc_tns]
+archive: lib@COMPONENT_NAME@.a
+entries:
+    tns:lc3_tns_analyze_fx (noflash)
+    tns:autocorr_fx (noflash)
+    tns:reflection_fx (noflash)
+    tns:quantize_rc_fx (noflash)
+    tns:headroom_shift_fx (noflash)
+    tns:forward_filtering_fx (noflash)

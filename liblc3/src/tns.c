@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: integer TNS synthesis for the fast decoder. */
+/* Modified by cataphract, 2026: integer TNS synthesis for the fast decoder; integer TNS analysis for the fast encoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -574,4 +574,352 @@ void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
         for (int k = 7; k >= m; k--)
             s[k] = 0;
     }
+}
+
+
+/* ----------------------------------------------------------------------------
+ *  Integer analysis (fast encoder, lc3_fast_encode 1)
+ * -------------------------------------------------------------------------- */
+
+static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint32_t *mag);
+static int32_t reflection_fx(int32_t r[9], int32_t rc[8]);
+static void weight_reflection_fx(int32_t err, int32_t rc[8]);
+static int quantize_rc_fx(const int32_t rc[8], int rc_q[8]);
+static int headroom_shift_fx(const int32_t *x, int n);
+static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int32_t s[8], int sh);
+
+/**
+ * TNS analysis on int32 coefficients, as lc3_tns_analyze(), 7.5 and 10 ms.
+ * The filter coefficients are those of the float analysis unless a reflection
+ * coefficient is within rounding of a quantization threshold.
+ */
+void lc3_tns_analyze_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
+    bool nn_flag, int nbytes, struct lc3_tns_data *data, int32_t *x)
+{
+    /* sizes of the 3 subdivisions of each filter (compute_lpc_coeffs()) */
+    static const uint8_t len_7m5[][6] = {
+        { 17, 17, 17 }, { 37, 37, 37 }, { 57, 57, 57 },
+        { 37, 36, 38, 39, 41, 40 }, { 47, 47, 47, 50, 50, 50 } };
+    static const uint8_t len_10m[][6] = {
+        { 22, 23, 23 }, { 49, 49, 50 }, { 76, 76, 76 },
+        { 49, 49, 50, 53, 53, 54 }, { 62, 63, 63, 66, 67, 67 } };
+
+    const uint8_t *len = (dt == LC3_DT_7M5 ? len_7m5 : len_10m)[bw];
+    int32_t *x0 = x + 3*(1 + dt);
+
+    data->lpc_weighting = resolve_lpc_weighting(dt, nbytes);
+    data->nfilters = 1 + (bw >= LC3_BANDWIDTH_SWB);
+    x = x0;
+
+    int n[2] = { 0, 0 };
+    uint32_t mag = 0;
+    bool mag_ok = true;
+    for (int f = 0; f < data->nfilters; f++, len += 3) {
+        n[f] = len[0] + len[1] + len[2];
+
+        data->rc_order[f] = 0;
+        if (!nn_flag) {
+            int32_t r[9], rc[8];
+            mag_ok &= autocorr_fx(x, len, r, &mag);
+
+            /* prediction gain 1 / err: a filter above 1.5, LPC weighting below 2 */
+            int32_t err = reflection_fx(r, rc);
+            if (err < 715827883) {
+                if (data->lpc_weighting && err > 1 << 29)
+                    weight_reflection_fx(err, rc);
+                data->rc_order[f] = quantize_rc_fx(rc, data->rc[f]);
+            }
+        }
+
+        x += n[f];
+    }
+
+    if (!data->rc_order[0] && !(data->nfilters > 1 && data->rc_order[1]))
+        return;
+
+    /* the filters share their state, hence the scale */
+    int32_t s[8] = { 0 };
+    int nx = n[0] + n[1];
+    int sh = mag_ok ? (mag ? 9 - __builtin_clz(mag) : 0) : headroom_shift_fx(x0, nx);
+
+    x = x0;
+    for (int f = 0; f < data->nfilters; f++) {
+        if (data->rc_order[f])
+            forward_filtering_fx(x, n[f], data->rc[f], data->rc_order[f], s, sh);
+        else if (sh > 0)
+            for (int i = 0; i < n[f]; i++)
+                x[i] &= -(1 << sh);
+        x += n[f];
+    }
+}
+
+/* a * b in Q31 */
+static inline int32_t tns_mul31(int32_t a, int32_t b)
+{
+    return (int32_t)((uint32_t)tns_mulh(a, b) << 1);
+}
+
+/**
+ * Inverse of d in [2^30, 2^31), as 2^61 / d (Q30 of the inverse of d in Q31,
+ * from 2^30 to 2^31): 16 bits from a division, then one Newton step
+ */
+static inline uint32_t tns_inv(uint32_t d)
+{
+    uint32_t v = (0xffffffffu / (d >> 15)) << 14;                       /* 2^61 / d, 15 bits */
+    uint32_t e = (uint32_t)(((uint64_t)v * d) >> 32);                   /* near 2^29 */
+    int32_t c = (int32_t)((1u << 29) - e);                              /* relative error in Q29 */
+    return v + (uint32_t)((int32_t)(((int64_t)(v >> 1) * c) >> 32) * 16);
+}
+
+/**
+ * num / den in Q31, with |num| <= den and den > 0. Saturated below 1
+ */
+static inline int32_t tns_div31(int32_t num, int32_t den)
+{
+    int sh = __builtin_clz(den) - 1;
+    int32_t q = (int32_t)(((int64_t)(int32_t)((uint32_t)num << sh) * tns_inv((uint32_t)den << sh)) >> 32);    /* Q29 */
+    return q >= 1 << 29 ? INT32_MAX : q <= -(1 << 29) ? -INT32_MAX : (int32_t)((uint32_t)q << 2);
+}
+
+/**
+ * Autocorrelation of the n values of y at the lags k to k+3. y is followed by
+ * zeros up to n + 12
+ */
+static inline void autocorr_4_fx(const int16_t *y, int n, int k, int32_t c[4])
+{
+    int32_t c0 = 0, c1 = 0, c2 = 0, c3 = 0, a;
+    const int16_t *b = y + k, *end = y + n;
+    int32_t b0 = b[0], b1 = b[1], b2 = b[2], b3;
+
+    for ( ; b < end; y += 4, b += 4) {
+        a = y[0], b3 = b[3];
+        c0 += a * b0, c1 += a * b1, c2 += a * b2, c3 += a * b3;
+        a = y[1], b0 = b[4];
+        c0 += a * b1, c1 += a * b2, c2 += a * b3, c3 += a * b0;
+        a = y[2], b1 = b[5];
+        c0 += a * b2, c1 += a * b3, c2 += a * b0, c3 += a * b1;
+        a = y[3], b2 = b[6];
+        c0 += a * b3, c1 += a * b0, c2 += a * b1, c3 += a * b2;
+    }
+
+    c[0] = c0, c[1] = c1, c[2] = c2, c[3] = c3;
+}
+
+/**
+ * Normalized autocorrelation: the mean over the 3 subdivisions of the
+ * autocorrelation divided by the energy, times the lag window, in Q30
+ * (r[0] = 1). The lags are 0 when a subdivision is null.
+ */
+static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint32_t *mag)
+{
+    /* lag_window[k] / 3 in Q31 */
+    static const int32_t window[9] = {
+        715827883, 714416276, 710198187, 703223244, 693573360,
+        681361235, 666725621, 649836062, 630875698 };
+
+    int16_t y[76 + 12];     /* a subdivision and zeros: the lags are read 4 by 4 */
+
+    for (int k = 0; k < 9; k++)
+        r[k] = 0;
+
+    for (int s = 0; s < 3; s++) {
+        int n = len[s];
+
+        /* 12 bits and the sign: the sum of 76 products holds in 32 bits */
+        uint32_t t = 0;
+        for (int i = 0; i < n; i++)
+            t |= (uint32_t)(x[i] ^ (x[i] >> 31));
+        *mag |= t;
+        int sh = t >> 12 ? 20 - __builtin_clz(t) : 0;
+        int32_t rnd = sh ? 1 << (sh - 1) : 0, e = 0;
+        for (int i = 0; i < n; i++) {
+            int32_t v = (x[i] + rnd) >> sh;
+            y[i] = v;
+            e += v * v;
+        }
+        for (int i = n; i < n + 12; i++)
+            y[i] = 0;
+        x += n;
+
+        if (!e) {
+            for (int k = 1; k < 9; k++)
+                r[k] = 0;
+            r[0] = 1 << 30;
+            return s == 2;
+        }
+
+        int e_sh = __builtin_clz(e) - 1;
+        uint32_t inv = tns_inv((uint32_t)e << e_sh);
+
+        for (int k = 1; k < 9; k += 4) {
+            int32_t c[4];
+            autocorr_4_fx(y, n, k, c);
+            for (int i = 0; i < 4; i++) {
+                int32_t q = (int32_t)(((int64_t)(int32_t)((uint32_t)c[i] << e_sh) * inv) >> 32);   /* Q29 */
+                r[k+i] += tns_mulh(q, window[k+i]) * 4;
+            }
+        }
+    }
+
+    r[0] = 1 << 30;
+    return true;
+}
+
+/**
+ * Reflection coefficients of the autocorrelation r (Q30, overwritten), in Q31
+ * (Schur recursion: every value stays within r[0]).
+ * return          The normalized prediction error in Q30, the inverse of the
+ *                 prediction gain
+ */
+static int32_t reflection_fx(int32_t r[9], int32_t rc[8])
+{
+    int32_t v[9];
+    int m;
+
+    for (int k = 0; k < 9; k++)
+        v[k] = r[k];
+
+    /* v[0 ..]: backward error, r[1 ..]: forward error, of the order m */
+    for (m = 0; m < 8 && v[0] > 0; m++) {
+        int32_t k = rc[m] = tns_div31(-r[m+1], v[0]);
+
+        for (int i = m+1; i < 9; i++) {
+            int32_t fi = r[i], bi = v[i-m-1];
+            v[i-m-1] = bi + tns_mul31(k, fi);
+            r[i] = fi + tns_mul31(k, bi);
+        }
+    }
+
+    for (int i = m; i < 8; i++)
+        rc[i] = 0;
+    return v[0];
+}
+
+/**
+ * LPC weighting of the filter given by its reflection coefficients
+ * (lpc_weighting() and lpc_reflection()). The prediction gain is below 2, which
+ * keeps the LPC coefficients below 8: they are in Q27.
+ * err             Normalized prediction error, Q30, over a half
+ * (not inlined: the only part of the analysis left in flash, low bitrates only)
+ */
+static __attribute__((noinline)) void weight_reflection_fx(int32_t err, int32_t rc[8])
+{
+    int32_t a[8], b[8];
+
+    for (int m = 0; m < 8; m++) {
+        for (int i = 0; i < m; i++)
+            b[i] = a[i] + tns_mul31(rc[m], a[m-1-i]);
+        for (int i = 0; i < m; i++)
+            a[i] = b[i];
+        a[m] = rc[m] >> 4;
+    }
+
+    /* gamma = 1 - 0.3 (2 - gain) = 0.4 + 0.3 gain, in Q31 */
+    int32_t gamma = 858993459 + tns_mulh(644245094, (int32_t)(tns_inv((uint32_t)err << 1) >> 1)) * 8;
+    int32_t g = gamma;
+    for (int i = 0; i < 8; i++, g = tns_mul31(g, gamma))
+        a[i] = tns_mul31(a[i], g);
+
+    for (int m = 7; m >= 0; m--) {
+        int32_t k = a[m];
+        k = rc[m] = k >= 1 << 27 ? INT32_MAX : k <= -(1 << 27) ? -INT32_MAX : (int32_t)((uint32_t)k << 4);
+
+        int32_t e = (1 << 30) - tns_mulh(k, k);     /* 1 - k^2 in Q30 */
+        if (m == 0 || e <= 0)
+            continue;
+        int sh = __builtin_clz(e) - 1;
+        uint32_t inv = tns_inv((uint32_t)e << sh);  /* 1 / e = inv 2^(sh - 31) with e in Q30 */
+        for (int i = 0; i < m; i++) {
+            int64_t t = (int64_t)(a[i] - tns_mul31(k, a[m-1-i])) * inv;
+            b[i] = (int32_t)(t >> (31 - sh > 0 ? 31 - sh : 0));
+        }
+        for (int i = 0; i < m; i++)
+            a[i] = b[i];
+    }
+}
+
+/**
+ * Quantization of the reflection coefficients, see quantize_rc()
+ * return          The order, 0 when all are null
+ */
+static int quantize_rc_fx(const int32_t rc[8], int rc_q[8])
+{
+    static const int16_t q_thr[] = {
+        0x0bcf, 0x2307, 0x390e, 0x4d23, 0x5e98, 0x6cd4, 0x775b, 0x7dd2 };
+    int order = 0;
+
+    for (int i = 0; i < 8; i++) {
+        int32_t a = LC3_ABS(rc[i]);
+        int q = 0;
+        while (q < 8 && a >= (int32_t)q_thr[q] << 16)
+            q++;
+        rc_q[i] = rc[i] < 0 ? -q : q;
+        if (q)
+            order = i + 1;
+    }
+
+    return order;
+}
+
+/**
+ * Right shift (left when negative) that brings the largest coefficient between
+ * 2^22 and 2^23: each of the 8 stages of the lattice at most doubles its values,
+ * and the truncation of its products stays far below the coefficients of quiet
+ * frames
+ */
+static int headroom_shift_fx(const int32_t *x, int n)
+{
+    uint32_t t = 0;
+    for (int i = 0; i < n; i++)
+        t |= (uint32_t)(x[i] ^ (x[i] >> 31));
+    return t ? 9 - __builtin_clz(t) : 0;
+}
+
+/**
+ * Forward filtering of n coefficients by m quantized reflection coefficients
+ * s               State of the lattice, shared by the 2 filters of a frame (null
+ *                 for the first one, so are the stages it does not use)
+ */
+static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int32_t s[8], int sh)
+{
+    static const int16_t q_inv[] = {
+        0x0000, 0x1785, 0x2e3d, 0x4362,
+        0x563c, 0x6625, 0x7295, 0x7b1d, 0x7f74,
+    };
+
+    int32_t rc[8] = { 0 };
+    for (int k = 0; k < m; k++) {
+        int32_t v = (int32_t)q_inv[LC3_ABS(rc_q[k])] << 16;
+        rc[k] = rc_q[k] < 0 ? -v : v;
+    }
+
+    /* always the 8 stages, on registers: a null coefficient only delays its state */
+    int32_t s0 = s[0], s1 = s[1], s2 = s[2], s3 = s[3];
+    int32_t s4 = s[4], s5 = s[5], s6 = s[6], s7 = s[7];
+    int32_t r0 = rc[0], r1 = rc[1], r2 = rc[2], r3 = rc[3];
+    int32_t r4 = rc[4], r5 = rc[5], r6 = rc[6], r7 = rc[7];
+
+    int shr = sh > 0 ? sh : 0, shl = sh < 0 ? -sh : 0;
+    int32_t rnd = shl ? 1 << (shl - 1) : 0, lim = INT32_MAX >> shr;
+
+    for (int32_t *xe = x + n; x < xe; x++) {
+        int32_t xi = (int32_t)((uint32_t)(*x >> shr) << shl), u = xi, v;
+
+        #define STAGE(s, r) \
+            v = s + tns_mul31(r, xi), xi += tns_mul31(r, s), s = u, u = v
+
+        STAGE(s0, r0); STAGE(s1, r1); STAGE(s2, r2); STAGE(s3, r3);
+        STAGE(s4, r4); STAGE(s5, r5); STAGE(s6, r6);
+        xi += tns_mul31(r7, s7), s7 = u;
+
+        #undef STAGE
+
+        *x = xi > lim ? INT32_MAX : xi < -lim ? -INT32_MAX :
+            (int32_t)((uint32_t)((xi + rnd) >> shl) << shr);
+    }
+
+    s[0] = s0, s[1] = s1, s[2] = s2, s[3] = s3;
+    s[4] = s4, s[5] = s5, s[6] = s6, s[7] = s7;
+    for (int k = m; k < 8; k++)
+        s[k] = 0;
 }

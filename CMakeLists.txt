@@ -18,10 +18,18 @@ set(lc3_srcs
 )
 
 # Per-function IRAM/DRAM placement of the code and tables that run every frame (linker.lf.in for the encoder,
-# linker_dec.lf.in for the decoder). The archive name depends on the component name, so the fragments are generated.
+# linker_tns.lf.in and linker_ltpf.lf.in for its TNS and LTPF, linker_dec.lf.in for the decoder). The archive name depends on the component name, so the fragments are generated.
 if(CONFIG_LC3_ENCODER_HOT_IN_IRAM)
     configure_file(linker.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker.lf" @ONLY)
     set(lc3_ldfragments "${CMAKE_CURRENT_BINARY_DIR}/linker.lf")
+endif()
+if(CONFIG_LC3_ENCODER_TNS_IN_IRAM)
+    configure_file(linker_tns.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker_tns.lf" @ONLY)
+    list(APPEND lc3_ldfragments "${CMAKE_CURRENT_BINARY_DIR}/linker_tns.lf")
+endif()
+if(CONFIG_LC3_ENCODER_LTPF_IN_IRAM)
+    configure_file(linker_ltpf.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker_ltpf.lf" @ONLY)
+    list(APPEND lc3_ldfragments "${CMAKE_CURRENT_BINARY_DIR}/linker_ltpf.lf")
 endif()
 if(CONFIG_LC3_DECODER_HOT_IN_IRAM)
     configure_file(linker_dec.lf.in "${CMAKE_CURRENT_BINARY_DIR}/linker_dec.lf" @ONLY)
@@ -38,7 +46,7 @@ idf_component_register(
 # CONFIG_LC3_REFERENCE_PATHS=n leaves out the reference float encoder and decoder, CONFIG_LC3_ENCODER=n and
 # CONFIG_LC3_DECODER=n the whole encoder and decoder (see Kconfig); the linker then drops the code and tables that
 # nothing references any more (the build must keep -ffunction-sections and --gc-sections, as ESP-IDF does).
-foreach(opt REFERENCE_PATHS ENCODER DECODER)
+foreach(opt REFERENCE_PATHS ENCODER DECODER ENCODER_LTPF)
     if(CONFIG_LC3_${opt})
         set(lc3_${opt} 1)
     else()
@@ -46,9 +54,18 @@ foreach(opt REFERENCE_PATHS ENCODER DECODER)
     endif()
 endforeach()
 
-target_compile_options(${COMPONENT_LIB} PRIVATE -O2 -w -DLC3_PLUS=0 -DLC3_PLUS_HR=0
+# LC3_WERROR in the environment (set by test_apps/build.sh): warnings are errors. ESP-IDF exempts some, named here.
+if(DEFINED ENV{LC3_WERROR})
+    set(lc3_warnings -Wall -Wextra -Werror -Werror=extra -Werror=unused-function -Werror=unused-variable
+        -Werror=unused-but-set-variable -Werror=deprecated-declarations)
+else()
+    set(lc3_warnings -w)
+endif()
+
+target_compile_options(${COMPONENT_LIB} PRIVATE -O2 ${lc3_warnings} -DLC3_PLUS=0 -DLC3_PLUS_HR=0
     -DLC3_ENCODER=${lc3_ENCODER} -DLC3_DECODER=${lc3_DECODER})
 
-# LC3_REFERENCE_PATHS also sets the size of the encoder state (LC3_ENCODER_MEM_T, lc3_private.h): it is exported, so
-# that the components that require this one see the layout the library has.
-target_compile_definitions(${COMPONENT_LIB} PUBLIC LC3_REFERENCE_PATHS=${lc3_REFERENCE_PATHS})
+# LC3_REFERENCE_PATHS and LC3_ENCODER_LTPF also set the size of the encoder state (LC3_ENCODER_MEM_T, lc3_private.h):
+# they are exported, so that the components that require this one see the layout the library has.
+target_compile_definitions(${COMPONENT_LIB} PUBLIC LC3_REFERENCE_PATHS=${lc3_REFERENCE_PATHS}
+    LC3_ENCODER_LTPF=${lc3_ENCODER_LTPF})

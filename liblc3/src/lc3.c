@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER. */
+/* Modified by cataphract, 2026: fast encoder (lc3_fast_encode) and fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER, LC3_ENCODER_LTPF. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -191,25 +191,43 @@ LC3_EXPORT int lc3_delay_samples(int dt_us, int sr_hz)
 
 /* Scratch of the fast encoder, alive only within one lc3_encode() call and shared by all encoders: calls to
  * lc3_encode() must not run concurrently. fast_q_scratch holds the quantized spectrum (Q4) for the bitstream. With
- * the compact state it also holds the time samples of the frame until the MDCT has consumed them (the quantized
+ * the compact state it also holds the time samples of the frame, after the last ones of the previous frame, until the MDCT has consumed them (the quantized
  * spectrum is written later; 16-bit input is read where the caller has it instead), and fast_x_scratch the spectrum
  * (Q4) from the MDCT to the quantizer; otherwise the encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
 #if LC3_STATE_COMPACT
 static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
 #define fast_x_scratch fast_scratch.x
 #define fast_q_scratch fast_scratch.q
-_Static_assert(sizeof(fast_scratch.q) >= 480 * sizeof(int16_t), "time samples must fit in q");
+_Static_assert(sizeof(fast_scratch.q) >= (60 + 480) * sizeof(int16_t), "time samples must fit in q");
+#define fast_ltpf_work ((int16_t *)fast_scratch.x)
+_Static_assert(sizeof(fast_scratch.x) >= LC3_LTPF_ANALYSE_FX_WORK * sizeof(int16_t), "LTPF analysis must fit in x");
 #else
 static int32_t fast_q_scratch[480];
+#if LC3_ENCODER_LTPF
+static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
+#endif
 #endif
 
 /**
- * Time samples of the frame
+ * Count of time samples of the previous frame the encoder keeps
+ */
+static int encoder_hist(enum lc3_srate sr_pcm)
+{
+#if LC3_STATE_COMPACT && !LC3_ENCODER_LTPF
+    (void)sr_pcm;
+    return LC3_ENCODER_HIST(0);
+#else
+    return lc3_nt(sr_pcm);
+#endif
+}
+
+/**
+ * Time samples of the frame, with room for lc3_nt() previous ones
  */
 static int16_t *encoder_xt(struct lc3_encoder *encoder)
 {
 #if LC3_STATE_COMPACT
-    return (int16_t *)fast_q_scratch;
+    return (int16_t *)fast_q_scratch + lc3_nt(encoder->sr_pcm);
 #else
     return (int16_t *)encoder->x + encoder->xt_off;
 #endif
@@ -338,10 +356,9 @@ static void load_float(
  *
  *  7.5 and 10 ms frames at 8 to 48 kHz, PCM rate equal to or above the coded
  *  rate (the MDCT runs at the PCM rate and keeps the coefficients of the coded
- *  band, as the reference does). No LTPF and no TNS (the frames carry neither;
- *  they stay valid LC3 for any decoder). The spectrum is int32 in Q4 (value
- *  x 16) from the integer MDCT to the bitstream; the band energies, the
- *  bandwidth detection and the SNS analysis run on integers on every frame.
+ *  band, as the reference does). The frames do not signal a pitch when the
+ *  LTPF of the decoder has a null gain. The spectrum is int32 in Q4 (value
+ *  x 16) from the integer MDCT to the bitstream.
  * -------------------------------------------------------------------------- */
 
 typedef int32_t __attribute__((may_alias)) i32a_t;
@@ -359,7 +376,8 @@ static bool fast_served(const struct lc3_encoder *encoder)
     return (encoder->dt == LC3_DT_7M5 || encoder->dt == LC3_DT_10M) && !lc3_hr(encoder->sr_pcm);
 }
 
-/* Band energies of the Q4 spectrum, kept as integers: Eb[i] = sum(x^2) / n / 256 in Q8 (so float e = Eb / 256).
+/* Band energies of the Q4 spectrum, kept as integers: Eb[i] = sum(x^2) / n / 256 in Q16 (so float e = Eb / 65536). The
+ * 8 bits below the unit of x^2 matter in near silence, where the mean over a band is below that unit.
  * Returns the OR over the spectrum of x ^ (x >> 31): |x| <= that value + 1 for every coefficient. */
 static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_srate sr, const i32a_t *x, uint64_t *Eb)
 {
@@ -403,33 +421,44 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
             }
         }
 
-        *Eb++ = (uint64_t)(s / (uint32_t)n) << (2 * sh);
+        *Eb++ = s >> 24 ? (uint64_t)(s / (uint32_t)n) << (2 * sh + 8) : (uint64_t)((s << 8) / (uint32_t)n) << (2 * sh);
     }
 
     return t_all;
 }
 
 /* Multiplies the Q4 spectrum by the Q20 gain of each band; the coefficients above the last band (nsp > lim[nb]
- * at 48 kHz) are set to 0. The product is rounded to nearest, ties up: (x g + 2^19) >> 20. With x << 6 and g << 6
- * (both in 32 bits) the 64-bit product is x g 2^12, whose high word is floor(x g / 2^20) and whose top bit is bit 19
- * of x g, the rounding bit. That needs |x| <= 2^25 (t_all < 2^25, from energy_fx(); the integer MDCT of 16-bit
- * samples stays below it) and g < 2^25; otherwise the product is formed in 64 bits. */
-static void apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, i32a_t *X)
+ * at 48 kHz) are set to 0. The result is in Q(4+h), with the h returned: up to 16 more bits as long as the product of
+ * the largest magnitude and gain stays below 2^19 (values above 2^15 cost time in estimate_gain_fx()). In near silence the coefficients far below the peak still decide the global
+ * gain: without these bits they round to 0 and the gain comes out too low.
+ * The product is rounded to nearest, ties up: (x g + 2^(19-h)) >> (20 - h). With x << sx, g << sg (both in 32 bits)
+ * and sx + sg = 12 + h, it is the high word of the 64-bit product plus the top bit of its low word, the rounding bit.
+ * |x| <= 2^bx (from energy_fx()) and g < 2^bg give bx + bg + h <= 47 (39 when h > 0), so such a pair of shifts exists; a larger product
+ * (not reached by the integer MDCT of 16-bit samples) is formed in 64 bits with h = 0. */
+static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, i32a_t *X)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
     int i = 0;
-    uint32_t t_all = fast_t_all;
+
+    uint32_t g_all = 1;
+    for (int ib = 0; ib < nb; ib++)
+        g_all |= (uint32_t)gq[ib];
+
+    int bx = 32 - __builtin_clz(fast_t_all | 1), bg = 32 - __builtin_clz(g_all);
+    int h = LC3_CLIP(39 - bx - bg, 0, 16);
+    int sx = LC3_MIN(31 - bx, 12 + h), sg = 12 + h - sx;
+    bool wide = sx < 0 || sg > 31 - bg;
 
     for (int ib = 0; ib < nb; ib++) {
         int32_t g = gq[ib];
         int ie = lim[ib+1];
 
-        if (t_all < (1u << 25) && (uint32_t)g < (1u << 25)) {
-            int32_t g6 = g << 6;
+        if (!wide) {
+            g <<= sg;
             for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++) {
-                int32_t u = (int32_t)((uint32_t)*x << 6);
-                *x = (int32_t)(((int64_t)u * g6) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g6 >> 31);
+                int32_t u = (int32_t)((uint32_t)*x << sx);
+                *x = (int32_t)(((int64_t)u * g) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g >> 31);
             }
         } else
             for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++)
@@ -439,10 +468,12 @@ static void apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *g
 
     for (int nsp = lc3_ns(dt, sr); i < nsp; i++)
         X[i] = 0;
+
+    return h;
 }
 
-/* lc3_bwdet_run() of bwdet.c for 7.5 and 10 ms frames, on the integer band energies (float e = Eb / 256): the same
- * regions and thresholds, compared in integers. Stage 1: sum(e) >= T n becomes sum(Eb) >= 256 T n. Stage 2:
+/* lc3_bwdet_run() of bwdet.c for 7.5 and 10 ms frames, on the integer band energies (float e = Eb / 65536): the same
+ * regions and thresholds, compared in integers. Stage 1: sum(e) >= T n becomes sum(Eb) >= 65536 T n. Stage 2:
  * e[i-l] > tc e[i] becomes Eb[i-l] 2^16 > tc_q16 Eb[i] on both values shifted right until the larger fits in 32 bits
  * (the compare is exact unless a value exceeds 2^32, then to 2^-32 relative). */
 static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint64_t *Eb)
@@ -450,16 +481,16 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
     struct region { int is : 8; int ie : 8; };
 
     static const struct region bws_table_7m5[][LC3_BANDWIDTH_SWB+1] = {
-        { { 51, 63+1 } },
-        { { 45, 55+1 }, { 58, 63+1 } },
-        { { 42, 51+1 }, { 53, 58+1 }, { 60, 63+1 } },
-        { { 40, 48+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
+        [LC3_BANDWIDTH_WB] = { { 51, 63+1 } },
+        [LC3_BANDWIDTH_SSWB] = { { 45, 55+1 }, { 58, 63+1 } },
+        [LC3_BANDWIDTH_SWB] = { { 42, 51+1 }, { 53, 58+1 }, { 60, 63+1 } },
+        [LC3_BANDWIDTH_FB] = { { 40, 48+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
     };
     static const struct region bws_table_10m[][LC3_BANDWIDTH_SWB+1] = {
-        { { 53, 63+1 } },
-        { { 47, 56+1 }, { 59, 63+1 } },
-        { { 44, 52+1 }, { 54, 59+1 }, { 60, 63+1 } },
-        { { 41, 49+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
+        [LC3_BANDWIDTH_WB] = { { 53, 63+1 } },
+        [LC3_BANDWIDTH_SSWB] = { { 47, 56+1 }, { 59, 63+1 } },
+        [LC3_BANDWIDTH_SWB] = { { 44, 52+1 }, { 54, 59+1 }, { 60, 63+1 } },
+        [LC3_BANDWIDTH_FB] = { { 41, 49+1 }, { 51, 55+1 }, { 57, 60+1 }, { 61, 63+1 } },
     };
     static const int l_table_7m5[LC3_BANDWIDTH_SWB+1] = { 4, 4, 3, 2 };
     static const int l_table_10m[LC3_BANDWIDTH_SWB+1] = { 4, 4, 3, 1 };
@@ -472,7 +503,7 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
     if (bwn <= bw0 || lc3_hr(sr))
         return bwn;
 
-    const struct region *bwr = (dt == LC3_DT_7M5 ? bws_table_7m5 : bws_table_10m)[bwn-1];
+    const struct region *bwr = (dt == LC3_DT_7M5 ? bws_table_7m5 : bws_table_10m)[bwn];
     const int *l_table = dt == LC3_DT_7M5 ? l_table_7m5 : l_table_10m;
 
     for (enum lc3_bandwidth bw = bw0; bw < bwn; bw++) {
@@ -482,7 +513,7 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
         for ( ; i < ie; i++)
             se += Eb[i];
 
-        if (se >= (uint64_t)(256 * (10 << (bw == LC3_BANDWIDTH_NB)) * (bwr[bw].ie - bwr[bw].is)))
+        if (se >= (uint64_t)(65536 * (10 << (bw == LC3_BANDWIDTH_NB)) * (bwr[bw].ie - bwr[bw].is)))
             bw0 = bw + 1;
     }
 
@@ -523,12 +554,18 @@ static void rescale_fx(enum lc3_dt dt, enum lc3_srate sr_pcm, enum lc3_srate sr,
     }
 }
 
-/* TNS data with every filter off: what lc3_tns_analyze() returns when no filter is used */
-static void tns_off(enum lc3_dt dt, enum lc3_bandwidth bw, int nbytes, lc3_tns_data_t *tns)
+/* The near-Nyquist flag of lc3_energy_compute(), on the integer band energies */
+static bool near_nyquist_fx(enum lc3_dt dt, enum lc3_srate sr, const uint64_t *Eb)
 {
-    tns->lpc_weighting = nbytes * 8 < 120 * (int)(1 + dt);
-    tns->nfilters = 1 + (dt >= LC3_DT_5M && bw >= LC3_BANDWIDTH_SWB);
-    tns->rc_order[0] = tns->rc_order[1] = 0;
+    int nb = lc3_num_bands[dt][sr], nl = nb - (dt == LC3_DT_7M5 ? 4 : 2);
+    uint64_t lo = 0, hi = 0;
+
+    for (int i = 0; i < nl; i++)
+        lo += Eb[i];
+    for (int i = nl; i < nb; i++)
+        hi += Eb[i];
+
+    return hi / 30 > lo;
 }
 
 /**
@@ -544,7 +581,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
     enum lc3_srate sr = encoder->sr;
 
 #if LC3_STATE_COMPACT
-    int16_t *xd = (int16_t *)(encoder->x + LC3_ENCODER_FAST_HIST / 2);
+    int16_t *xd = (int16_t *)(encoder->x + encoder_hist(encoder->sr_pcm) / 2);
     i32a_t *X = (i32a_t *)fast_x_scratch;
 #else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
@@ -563,17 +600,60 @@ static int analyze_fast(struct lc3_encoder *encoder,
     side->bw = bwdet_fx(dt, sr, Eb);
 
     lc3_sns_analyze_fx(dt, sr, nbytes, Eb, att, &side->sns, fast_gq_scratch);
-    apply_band_gains(dt, sr, fast_gq_scratch, X);
+    int h = apply_band_gains(dt, sr, fast_gq_scratch, X);
 
-    tns_off(dt, side->bw, nbytes, &side->tns);
+    bool nn_flag = near_nyquist_fx(dt, sr, Eb);
+    if (nn_flag)
+        lc3_ltpf_disable(&side->ltpf);
 
-    lc3_spec_analyze_fx(dt, sr,
+    lc3_tns_analyze_fx(dt, side->bw, nn_flag, nbytes, &side->tns, (int32_t *)X);
+
+    lc3_spec_analyze_fx(dt, sr, side->bw,
         nbytes, side->pitch_present, &side->tns,
-        &encoder->spec, X, fast_q_scratch, &side->spec);
+        &encoder->spec, X, h, fast_q_scratch, &side->spec);
 
     side->fast = true;
     return 0;
 }
+
+#if LC3_ENCODER_LTPF
+/**
+ * LTPF analysis of the fast encoder, left out when it has no effect
+ * hist            The lc3_nt() samples before the frame
+ * x, stride       Time samples of the frame, and count between two consecutives
+ * return          True when pitch present
+ */
+static bool analyze_ltpf_fast(struct lc3_encoder *encoder, const int16_t *hist,
+    const int16_t *x, int stride, int nbytes, lc3_ltpf_data_t *data)
+{
+    enum lc3_dt dt = encoder->dt;
+    enum lc3_srate sr_pcm = encoder->sr_pcm;
+    struct lc3_ltpf_analysis_fx *ltpf = &encoder->ltpf_fx;
+
+    *data = (lc3_ltpf_data_t){ 0 };
+    if (lc3_ltpf_null_gain(dt, encoder->sr, nbytes)) {
+        if (!ltpf->idle)
+            *ltpf = (struct lc3_ltpf_analysis_fx){ .idle = true };
+        return false;
+    }
+    ltpf->idle = false;
+
+#if LC3_STATE_COMPACT
+    int16_t *xt = encoder_xt(encoder);
+    int ns = lc3_ns(dt, sr_pcm), nt = lc3_nt(sr_pcm);
+
+    memcpy(xt - nt, hist, nt * sizeof(*xt));
+    if (x != xt)
+        for (int i = 0; i < ns; i++, x += stride)
+            xt[i] = *x;
+    x = xt;
+#else
+    (void)hist, (void)stride;
+#endif
+
+    return lc3_ltpf_analyse_fx(dt, sr_pcm, ltpf, x, data, fast_ltpf_work);
+}
+#endif /* LC3_ENCODER_LTPF */
 
 /**
  * Frame Analysis
@@ -588,16 +668,10 @@ static int analyze(struct lc3_encoder *encoder,
     const int16_t *x, int stride, int nbytes, struct side_data *side)
 {
     enum lc3_dt dt = encoder->dt;
-    enum lc3_srate sr = encoder->sr;
     enum lc3_srate sr_pcm = encoder->sr_pcm;
 
-    int16_t *xt = encoder_xt(encoder);
-    float *xs = encoder->x + encoder->xs_off;
     int ns = lc3_ns(dt, sr_pcm);
-    int nt = lc3_nt(sr_pcm);
-
-    float *xd = encoder->x + encoder->xd_off;
-    float *xf = xs;
+    int nt = encoder_hist(sr_pcm);
 
     /* --- Temporal --- */
 
@@ -605,14 +679,19 @@ static int analyze(struct lc3_encoder *encoder,
 #if LC3_STATE_COMPACT
     int16_t *hist = (int16_t *)encoder->x;   /* the samples before the frame, kept in the encoder */
 #else
-    int16_t *hist = xt - LC3_ENCODER_FAST_HIST;
+    int16_t *xt = encoder_xt(encoder);
+    int16_t *hist = xt - nt;
 #endif
     bool att;
 
     if (lc3_fast_encode) {
-        att = lc3_attdet_run_fx(dt, sr_pcm, nbytes, &encoder->attdet, hist, x, stride);
+        att = lc3_attdet_run_fx(dt, sr_pcm, nbytes, &encoder->attdet, hist + nt - 6, x, stride);
+#if LC3_ENCODER_LTPF
+        side->pitch_present = analyze_ltpf_fast(encoder, hist, x, stride, nbytes, &side->ltpf);
+#else
         side->pitch_present = false;
         lc3_ltpf_disable(&side->ltpf);
+#endif
     } else {
 #if LC3_REFERENCE_PATHS
         att = lc3_attdet_run(dt, sr_pcm, nbytes, &encoder->attdet, xt);
@@ -622,8 +701,8 @@ static int analyze(struct lc3_encoder *encoder,
     }
 
 #if LC3_STATE_COMPACT
-    for (int i = 0; i < LC3_ENCODER_FAST_HIST; i++)
-        hist[i] = x[(ns - LC3_ENCODER_FAST_HIST + i) * stride];
+    for (int i = 0; i < nt; i++)
+        hist[i] = x[(ns - nt + i) * stride];
 #else
     /* nt and ns - nt are even, the int16 delay line is 4-byte aligned: move words */
     i32a_t *dst = (i32a_t *)(xt - nt), *src = (i32a_t *)(xt + (ns-nt));
@@ -637,6 +716,10 @@ static int analyze(struct lc3_encoder *encoder,
         return analyze_fast(encoder, x, stride, nbytes, att, side);
 
 #if LC3_REFERENCE_PATHS
+    enum lc3_srate sr = encoder->sr;
+    float *xs = encoder->x + encoder->xs_off;
+    float *xd = encoder->x + encoder->xd_off;
+    float *xf = xs;
     float e[LC3_MAX_BANDS];
 
     lc3_mdct_forward(dt, sr_pcm, sr, xs, xd, xf);
@@ -674,7 +757,6 @@ static void encode(struct lc3_encoder *encoder,
     enum lc3_dt dt = encoder->dt;
     enum lc3_srate sr = encoder->sr;
 
-    float *xf = encoder->x + encoder->xs_off;
     enum lc3_bandwidth bw = side->bw;
 
     lc3_bits_t bits;
@@ -695,10 +777,10 @@ static void encode(struct lc3_encoder *encoder,
         lc3_ltpf_put_data(&bits, &side->ltpf);
 
     if (side->fast)
-        lc3_spec_encode_fx(&bits, dt, sr, bw, nbytes, &side->spec, fast_q_scratch);
+        lc3_spec_encode_fx(&bits, dt, sr, nbytes, &side->spec, fast_q_scratch);
 #if LC3_REFERENCE_PATHS
     else
-        lc3_spec_encode(&bits, dt, sr, bw, nbytes, &side->spec, xf);
+        lc3_spec_encode(&bits, dt, sr, bw, nbytes, &side->spec, encoder->x + encoder->xs_off);
 #endif
 
     lc3_flush_bits(&bits);

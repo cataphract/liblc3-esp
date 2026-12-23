@@ -2,21 +2,43 @@
 
 [liblc3](https://github.com/google/liblc3) (LC3 / LC3 Plus codec, Apache-2.0)
 as an ESP-IDF component, with a fast integer encoder and decoder for chips
-without an FPU. Verified on the ESP32-C6 only; other chips are untested. The
+without an FPU. Verified on the ESP32-C6 and ESP32-H2; other chips are untested. The
 upstream tree is under `liblc3/` (base v1.1.3, `96a3af0`); our changes are
 listed in [NOTICE](NOTICE).
 
 ## Use
 
-Add the component with the ESP Component Manager; `--git-ref` is a tag or a
-full commit hash of this repository:
+Add the released component,
+[cataphract/liblc3](https://components.espressif.com/components/cataphract/liblc3)
+in the ESP Component Registry:
+
+```sh
+idf.py add-dependency "cataphract/liblc3^2.0.0"
+```
+
+This writes the dependency to `main/idf_component.yml` (`--path` selects
+another component); written by hand:
+
+```yaml
+dependencies:
+  cataphract/liblc3: "^2.0.0"
+```
+
+The component that calls the codec lists `liblc3` in its `REQUIRES` (or
+`PRIV_REQUIRES`):
+
+```cmake
+idf_component_register(SRCS "main.c" REQUIRES liblc3)
+```
+
+To use an unreleased version, take it from this repository instead;
+`--git-ref` is a tag or a full commit hash:
 
 ```sh
 idf.py add-dependency --git https://github.com/cataphract/liblc3-esp.git --git-ref <tag or commit> lc3
 ```
 
-This writes the dependency to `main/idf_component.yml` (`--path` selects
-another component); written by hand:
+or by hand:
 
 ```yaml
 dependencies:
@@ -25,45 +47,52 @@ dependencies:
     version: <tag or commit>
 ```
 
-The component that calls the codec lists `lc3` in its `REQUIRES` (or
-`PRIV_REQUIRES`):
-
-```cmake
-idf_component_register(SRCS "main.c" REQUIRES lc3)
-```
+The dependency is named `lc3` here, so `REQUIRES` lists `lc3` instead of
+`liblc3`.
 
 Enable `CONFIG_LC3_ENCODER` and/or `CONFIG_LC3_DECODER` and use the API of
 `lc3.h`. The fast encoder and decoder are the default; the two switches of
-`include/lc3_fast.h`, read at setup, select the reference code instead. The
+`include/lc3_fast.h`, read at setup, select the original float code instead. The
 setup calls return NULL for a configuration the selected path does not serve;
 there is no fallback.
 
 | switch | 1 (default) | 0 |
 | --- | --- | --- |
-| `lc3_fast_encode` | integer encoder: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded rate; no LTPF, no TNS | upstream encoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
-| `lc3_fast_decode` | integer decoder: 7.5 and 10 ms frames, PCM rate equal to the coded rate | upstream decoder; needs `CONFIG_LC3_REFERENCE_PATHS` |
+| `lc3_fast_encode` | integer encoder: 7.5 and 10 ms frames, 8 to 48 kHz, PCM rate equal to or above the coded rate | float encoder of liblc3; needs `CONFIG_LC3_REFERENCE_PATHS` |
+| `lc3_fast_decode` | integer decoder: 7.5 and 10 ms frames, PCM rate equal to the coded rate | float decoder of liblc3; needs `CONFIG_LC3_REFERENCE_PATHS` |
 
 Encoders share static scratch: `lc3_encode()` calls must not run concurrently.
 Decoders share no per-frame state.
 
-The fast paths show no measurable quality loss against the reference (0.01 ODG
+Two other codecs serve for comparison here:
+
+* the **float encoder / decoder**: the original floating-point code of Google's liblc3, kept in this repository
+  (`CONFIG_LC3_REFERENCE_PATHS`, switches at 0). The quality and speed figures compare the fast code with it.
+* the **SIG reference codec**: `LC3.exe`, the program of the Bluetooth SIG's conformance test software. It is not in this
+  repository; only the conformance tests compare with it.
+
+The fast paths show no measurable quality loss against the float code (0.01 ODG
 is within noise). Test set: 22 items of up to 20 s of EBU SQAM, Creative Commons
-music and orchestra (committed as FLAC), PEAQ basic ODG from GstPEAQ.
+music and orchestra (committed as FLAC), PEAQ advanced ODG from GstPEAQ.
 
-Encoder (streams decoded by the reference decoder, 48 kHz; the streams carry no
-LTPF and no TNS). ODG, mean over the items (worst item):
+Encoder (streams decoded by the float decoder, 48 kHz). ODG, mean over the
+items (worst item):
 
-| frame, bytes per channel | reference encoder | fast encoder |
+| frame, bytes per channel | float encoder | fast encoder |
 | --- | --- | --- |
-| 10 ms, 120 B | -0.222 (-0.718) | -0.212 (-0.698) |
-| 7.5 ms, 90 B | -0.270 (-0.775) | -0.246 (-0.732) |
+| 10 ms, 120 B | -0.181 (-0.361) | -0.174 (-0.346) |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.217 (-0.451) |
 
-Decoder (decoding the reference encoder's streams to 16-bit PCM):
+The fast encoder and decoder pass the encoder, decoder and encoder-decoder tests of the Bluetooth LC3 conformance
+software (V1.0.10), which compares with the SIG reference codec, at 8, 16, 24, 32 and 48 kHz, 7.5 and 10 ms (run with GstPEAQ; not a qualification). See
+[docs/quality-eval.md](docs/quality-eval.md).
 
-| condition | ODG reference decoder | ODG fast decoder | SNR fast vs reference, mean / worst item | max deviation |
+Decoder (decoding the float encoder's streams to 16-bit PCM):
+
+| condition | ODG float decoder | ODG fast decoder | SNR fast vs float decoder, mean / worst item | max deviation |
 | --- | --- | --- | --- | --- |
-| 48 kHz stereo, 120 B | -0.222 | -0.222 | 85.3 / 75.0 dB | 6 LSB |
-| 16 kHz mono, 40 B | -2.359 | -2.357 | 85.2 / 74.3 dB | 1 LSB |
+| 48 kHz stereo, 120 B | -0.181 | -0.181 | 85.3 / 75.0 dB | 6 LSB |
+| 16 kHz, 40 B | -1.465 | -1.465 | 85.2 / 74.3 dB | 1 LSB |
 
 Details and measurement methods: [docs/fast-encoder.md](docs/fast-encoder.md),
 [docs/fast-decoder.md](docs/fast-decoder.md).
@@ -75,8 +104,8 @@ more flash, than the committed baselines: [docs/benchmarks.md](docs/benchmarks.m
 
 ## Quality evaluation
 
-`test/perceptual/` scores the fast encoder and decoder against the reference ones with PEAQ (GstPEAQ), ViSQOL, the
-2f-model, SNR, segmental SNR and spectral distance, with paired differences, confidence intervals and an acceptance
+`test/perceptual/` scores the fast encoder and decoder against the float ones with PEAQ (GstPEAQ), ViSQOL,
+SNR, segmental SNR and spectral distance, with paired differences, confidence intervals and an acceptance
 gate, on 22 excerpts of music and speech stored here as FLAC (credits in [NOTICE](NOTICE)). `sh test/perceptual/run.sh`
 runs it in a docker image, which is the only requirement; it is not part of `test/run.sh` or CI. Method, tool
 validation, corpus and the results: [docs/quality-eval.md](docs/quality-eval.md); how to run it:
@@ -89,38 +118,36 @@ component was compared, in both placements of our per-frame code
 (`CONFIG_LC3_ENCODER_HOT_IN_IRAM`, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, see Build
 options).
 
-* Quality: same encoder quality (ODG -0.222 against -0.225). The decoder has no
-  full-scale errors; Espressif's has them on 3 of 22 items.
-* CPU: 6 to 7 times fewer encoder cycles and half the decoder cycles.
-* Flash: 29 % (encoder) and 18 % (decoder) smaller image.
+* Quality: Espressif's decoder has full-scale errors on 3 of 22 items; ours has none.
+* CPU, default placement: 4.6 to 6.5 times fewer encoder cycles, 1.5 to 2.3 times fewer decoder cycles.
+* Flash: 21 % (encoder) and 23 % (decoder) smaller image.
 * RAM: more internal RAM than Espressif's in every configuration.
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, 10 ms frames. CPU: cycle counter
-around the calls for all channels of a frame, interrupts off, no radio, median
-frame of music (48 kHz) or speech (16 kHz), in % of the frame duration. RAM:
-total internal RAM per role (static of the library + heap per instance +
-one-time tables + stack in the call), measured with heap counters and wrapped
-allocators.
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, 10 ms frames, no radio. CPU: cycle
+counter around the calls for all channels of a frame of music (48 kHz) or
+speech (16 kHz), in % of the frame duration; Espressif's is the median frame, ours
+the mean. RAM: total internal RAM per role (static of the library + heap per
+instance + one-time tables + stack of the task that calls).
 
 Encoder:
 
 | | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
 | --- | --- | --- | --- | --- | --- | --- |
 | esp_audio_codec 2.7.0 | flash | 100.6 kB | 143 % (not real time) | 41.6 % | 12.7 kB | 6.8 kB |
-| liblc3-esp | IRAM (default) | 71.3 kB | 24.3 % | 5.9 % | 54.8 kB | 41.7 kB |
-| liblc3-esp | flash | 71.3 kB | 31.8 % | 7.2 % | 28.8 kB | 15.7 kB |
+| liblc3-esp | IRAM, LTPF in flash (default) | 79.2 kB | 22.1 % | 9.1 % | 40.7 kB | 35.5 kB |
+| liblc3-esp | flash | 79.2 kB | 33.2 % | 14.3 % | 15.1 kB | 9.8 kB |
 
 Decoder:
 
 | | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
 | --- | --- | --- | --- | --- | --- | --- |
 | esp_audio_codec 2.7.0 | flash | 82.0 kB | 30.3 % | 4.9 % | 15.2 kB | 7.1 kB |
-| liblc3-esp | flash (default) | 66.9 kB | 14.9 % | 3.0 % | 32.6 kB | 10.5 kB |
-| liblc3-esp | IRAM | 66.9 kB | 14.9 % | 3.0 % | 43.5 kB | 21.4 kB |
+| liblc3-esp | flash (default) | 63.4 kB | 13.1 % | 3.2 % | 28.4 kB | 8.9 kB |
+| liblc3-esp | IRAM | 63.4 kB | 13.0 % | 3.2 % | 41.0 kB | 21.4 kB |
 
 liblc3-esp CPU figures are those of
-[docs/iram-options.md](docs/iram-options.md). The decoder
-RAM at 16 kHz with the IRAM option is the sum of the measured parts. Flash
+[docs/iram-options.md](docs/iram-options.md). Our RAM is
+the sum of the parts, each measured. Flash
 image: code, read-only data and initialised data of the role, from a link of
 the library objects with `--gc-sections` with the riscv32-esp-elf toolchain and no libc: Espressif's
 `lib/esp32c6/libesp_audio_codec.a` from the registry zip (roots `esp_lc3_enc_*` / `esp_lc3_dec_*`), ours compiled with
@@ -132,13 +159,26 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | Kconfig option | default | effect |
 | --- | --- | --- |
 | `CONFIG_LC3_ENCODER`, `CONFIG_LC3_DECODER` | n | build the encoder / decoder API; without one, its functions are not defined and only its code leaves the image |
-| `CONFIG_LC3_REFERENCE_PATHS` | n | add the float reference encoder and decoder (for tests); without it only the fast paths are built |
-| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code and arithmetic-coder tables in internal RAM, +26.0 kB (`linker.lf.in`) |
-| `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +10.9 kB (`linker_dec.lf.in`) |
+| `CONFIG_LC3_REFERENCE_PATHS` | n | add the float encoder and decoder of liblc3 (for tests); without it only the fast paths are built |
+| `CONFIG_LC3_ENCODER_LTPF` | y | pitch analysis in the fast encoder; n saves RAM and CPU time, and costs quality at low bitrates (below) |
+| `CONFIG_LC3_ENCODER_HOT_IN_IRAM` | y | per-frame encoder code (without TNS and LTPF) and arithmetic-coder tables in internal RAM, +23.4 kB (`linker.lf.in`) |
+| `CONFIG_LC3_ENCODER_TNS_IN_IRAM` | as above | TNS of the encoder in internal RAM, +2.2 kB (`linker_tns.lf.in`) |
+| `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` | n | pitch analysis of the encoder in internal RAM, +3.4 kB; of use below 110 bytes (10 ms) or 83 bytes (7.5 ms) at 48 kHz and at lower rates (`linker_ltpf.lf.in`) |
+| `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +12.6 kB (`linker_dec.lf.in`) |
 
 A component that uses the codec selects what it needs (`select LC3_ENCODER`,
 ...). In a plain host build the macros `LC3_ENCODER` and `LC3_DECODER` default
-to 1 and `LC3_REFERENCE_PATHS` to 0.
+to 1, `LC3_ENCODER_LTPF` to 1 and `LC3_REFERENCE_PATHS` to 0.
+
+What each placement costs in time: [docs/iram-options.md](docs/iram-options.md).
+
+`CONFIG_LC3_ENCODER_LTPF=n` saves 0.6 to 0.7 kB of state per encoder and 5.0 kB of
+flash, and 0.2 kB of internal RAM for code (3.2 kB with `CONFIG_LC3_ENCODER_LTPF_IN_IRAM`). At 48 kHz from 110 bytes (10 ms) or 83
+bytes (7.5 ms) per channel the stream is the same, because the postfilter of the
+decoder is off there. At lower bitrates and rates the encoder takes 37 to 49 %
+fewer instructions, but voiced sound is worse: up to 0.69 ODG at 8 and 16 kHz, and
+the encoder no longer passes the conformance tests there
+([docs/fast-encoder.md](docs/fast-encoder.md)).
 
 Timings for 7.5 ms frames and the worst frame:
 [docs/iram-options.md](docs/iram-options.md).
@@ -147,12 +187,15 @@ Timings for 7.5 ms frames and the worst frame:
 
 ```
 sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
-                        # with upstream, and test/noref.sh (build without the reference paths)
-sh test_apps/build.sh   # ESP-IDF 5.5.6: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
+                        # with upstream, and test/noref.sh (build without the float paths)
+sh test_apps/build.sh   # ESP-IDF 5.5.6 or 6.1.1: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
 ```
 
 The perceptual evaluation is separate: `sh test/perceptual/run.sh` (needs only docker, not part of CI), see
 [test/perceptual/README.md](test/perceptual/README.md).
+
+`sh test/conformance/run.sh ZIP` runs the LC3 conformance test software of the Bluetooth SIG, with docker and your own
+copy of it (it cannot be distributed here), see [test/conformance/README.md](test/conformance/README.md).
 
 ## License
 

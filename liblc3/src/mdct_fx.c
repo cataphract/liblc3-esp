@@ -6,8 +6,11 @@
  *  FFT twiddles built once from the float tables of tables.c. Every product is one mulh (the high 32 bits of a
  *  signed 32 x 32 product, one instruction on RV32IM). The data carry FX_G = 5 more fractional bits from the
  *  pre-rotation to the post-rotation, so the truncation of each mulh stays far below the LSB of the result.
- *  Range: the window output is below 2^16, the pre-rotation output below 2^(17 + FX_G) = 2^22, and an FFT of 240
- *  points grows it by at most 240, so every FFT value stays below 2^30.
+ *  Range: the window output is below 2^16, 2^22 with its FX_G + 1 fractional bits, the pre-rotation output below 2^22,
+ *  and an FFT of 240 points grows it by at most 240, so every FFT value stays below 2^30.
+ *  Block floating point: the window output of each frame is shifted left until it fills these 22 bits, and the spectrum
+ *  shifted back and rounded. The truncations would otherwise add a noise that the encoder codes, and that is heard,
+ *  between the attacks and in the pauses.
  ******************************************************************************/
 
 #include <stdlib.h>
@@ -314,7 +317,9 @@ static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y
 
 /* the output carries FX_G + 1 more fractional bits than the Q14 window product (below 2^16, so below 2^22) */
 #define WIN_SH (14 - FX_G - 1)
-static void mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int16_t *d, int32_t *y)
+
+/* return: the headroom of the output, the left shift that keeps it below 2^22 */
+static int mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int16_t *d, int32_t *y)
 {
     const int16_t *win = t->win;
     int ns = t->ns, nd = t->nd;
@@ -326,33 +331,49 @@ static void mdct_window(const struct fx_tab *t, const int16_t *x, int stride, in
     int32_t *y0 = y + ns/2, *y1 = y0;
     int16_t *d0 = d, *d1 = d + nd;
 
+    uint32_t m = 1;   /* the OR of the magnitudes (ones' complement) */
+    int32_t v;
+
     while (x1 > x) {
         x1 -= stride;
-        *(--y0) = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
+        *(y1++) = v = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
         x0 += stride;
 
         x1 -= stride;
-        *(--y0) = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *x1 * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
+        *(y1++) = v = (*(d0++) = *x0) * *(w2++) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
         x0 += stride;
     }
 
     for (x1 += ns * stride; x0 < x1; ) {
-        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
         x1 -= stride;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        *(y1++) = v = ((*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3)) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
         x0 += stride;
 
-        *(--y0) = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        *(--y0) = v = (*d0 * *(w0++) - *(--d1) * *(--w1)) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
         x1 -= stride;
-        *(y1++) = (*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3) >> WIN_SH;
+        *(y1++) = v = ((*(d0++) = *x0) * *(w2++) + (*d1 = *x1) * *(--w3)) >> WIN_SH;
+        m |= (uint32_t)(v ^ (v >> 31));
         x0 += stride;
     }
+
+    int sh = __builtin_clz(m) - 10;
+    return sh > 0 ? sh : 0;
 }
 
-/* x carries FX_G + 1 more fractional bits (from mdct_window): times a Q31 factor, high word */
-static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
+static inline int32_t shl(int32_t v, int sh) { return (int32_t)((uint32_t)v << sh); }
+
+/* x carries FX_G + 1 more fractional bits (from mdct_window): shifted left by sh, times a Q31 factor, high word */
+static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, int sh, cx_t *y)
 {
     int n4 = t->n4;
 
@@ -362,16 +383,16 @@ static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
 
     while (x0 < x1) {
         int32_t uwr = w0[0], uwi = w0[1]; w0 += 2;
-        int32_t xa = *(--x1), xb = *x0;
+        int32_t xa = shl(*(--x1), sh), xb = shl(*x0, sh);
         int32_t ur = mulh(-xa, uwr) + mulh(xb, uwi);
-        xb = *(x0++); xa = *x1;
+        xb = shl(*(x0++), sh); xa = shl(*x1, sh);
         int32_t ui = mulh(xb, uwr) + mulh(xa, uwi);
 
         w1 -= 2;
         int32_t vwr = w1[0], vwi = w1[1];
-        xa = *(--x1); xb = *x0;
+        xa = shl(*(--x1), sh); xb = shl(*x0, sh);
         int32_t vr = mulh(-xa, vwi) + mulh(xb, vwr);
-        xb = *(x0++); xa = *x1;
+        xb = shl(*(x0++), sh); xa = shl(*x1, sh);
         int32_t vi = -mulh(xb, vwi) - mulh(xa, vwr);
 
         y0->re = ur; y0->im = ui; y0++;
@@ -381,9 +402,11 @@ static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, cx_t *y)
 
 typedef int32_t __attribute__((may_alias)) i32a_t;
 
-/* x carries FX_G = 5 fractional bits, so mulh(x, Q31 w) = x w 2^(FX_G - 1) = x w 16: the output is in Q4 (value x 16) */
-static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, i32a_t *y)
+/* x carries FX_G = 5 fractional bits, so mulh(x, Q31 w) = x w 2^(FX_G - 1) = x w 16: the output is in Q4 (value x 16),
+ * after a right shift by sh, rounded */
+static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, int sh, i32a_t *y)
 {
+    int32_t rnd = sh ? 1 << (sh - 1) : 0;
     int n4 = t->n4, n8 = n4 >> 1;
 
     const int32_t *w0 = t->rot + 2*n8, *w1 = w0 - 2;
@@ -395,10 +418,10 @@ static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, i32a_t *y)
         int32_t w0r = w0[0], w0i = w0[1], w1r = w1[0], w1i = w1[1];
         int32_t x0r = x0->re, x0i = x0->im, x1r = x1->re, x1i = x1->im;
 
-        *(y0++) = mulh(x0i, w0i) + mulh(x0r, w0r);
-        *(y0++) = mulh(x1r, w1i) - mulh(x1i, w1r);
-        *(--y1) = mulh(x0r, w0i) - mulh(x0i, w0r);
-        *(--y1) = mulh(x1i, w1i) + mulh(x1r, w1r);
+        *(y0++) = (mulh(x0i, w0i) + mulh(x0r, w0r) + rnd) >> sh;
+        *(y0++) = (mulh(x1r, w1i) - mulh(x1i, w1r) + rnd) >> sh;
+        *(--y1) = (mulh(x0r, w0i) - mulh(x0i, w0r) + rnd) >> sh;
+        *(--y1) = (mulh(x1i, w1i) + mulh(x1r, w1r) + rnd) >> sh;
     }
 }
 
@@ -416,10 +439,10 @@ int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
 
-    mdct_window(t, x, stride, d, (int32_t *)buffer);
-    mdct_pre_fft(t, (int32_t *)buffer, buffer);
+    int sh = mdct_window(t, x, stride, d, (int32_t *)buffer);
+    mdct_pre_fft(t, (int32_t *)buffer, sh, buffer);
     cx_t *r = fft(t, buffer, ns/2, buffer, z);
-    mdct_post_fft_q4(t, r, (i32a_t *)y);
+    mdct_post_fft_q4(t, r, sh, (i32a_t *)y);
     return 0;
 }
 

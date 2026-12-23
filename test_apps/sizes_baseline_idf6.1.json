@@ -1,0 +1,22 @@
+{
+ "c6_encode": {
+  "iram": 19368,
+  "ram": 10201,
+  "flash": 78379
+ },
+ "c6_encode_noltpf": {
+  "iram": 19086,
+  "ram": 10201,
+  "flash": 72907
+ },
+ "h2_bench": {
+  "iram": 19368,
+  "ram": 10205,
+  "flash": 95853
+ },
+ "h2_bench_iram": {
+  "iram": 34866,
+  "ram": 10205,
+  "flash": 95889
+ }
+}

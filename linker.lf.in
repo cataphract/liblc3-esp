@@ -2,7 +2,7 @@
 # that encoding does not wait on the flash cache it shares with the rest of the application. Everything else (the
 # reference float code, the setup and table-building code, the big window and twiddle tables) stays in flash. The
 # functions and tables the fast decoder shares with the encoder (fft, unquantize_fx, the arithmetic-coder tables) are
-# listed here.
+# listed here. TNS and LTPF have their own options and files: linker_tns.lf.in, linker_ltpf.lf.in.
 # The archive name is filled in by CMakeLists.txt (configure_file); entries are <object>:<function or table>.
 [mapping:lc3_enc_hot]
 archive: lib@COMPONENT_NAME@.a

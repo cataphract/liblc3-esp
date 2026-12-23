@@ -4,7 +4,8 @@
 
 Prints, for BASE and every COND: the mean and worst item of each metric; then for every COND the paired difference
 to BASE over the items (mean, 95 % t confidence interval, worst item, Wilcoxon signed-rank p). --items adds per-item
-tables of ODG and MOS-LQO. --gate applies the acceptance gate (see GATE) to every COND against BASE.
+tables of ODG and MOS-LQO. --gate applies the acceptance gate (see GATE) to every COND against BASE;
+the exit status is 1 when one of them fails it.
 """
 import json
 import math
@@ -15,13 +16,13 @@ import numpy as np
 from scipy import stats
 
 # metric key, label, True if higher is better
-METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("mms_2f", "2f MMS", True),
-           ("snr", "SNR dB", True), ("segsnr", "segSNR dB", True), ("lsd", "LSD dB", False)]
+METRICS = [("odg", "ODG", True), ("visqol", "MOS-LQO", True), ("snr", "SNR dB", True),
+           ("segsnr", "segSNR dB", True), ("lsd", "LSD dB", False)]
 
 # acceptance gate of a condition against the baseline
 GATE = {
-    "odg_mean": -0.05,      # mean delta ODG >= -0.05
-    "odg_item": -0.15,      # no item worse than -0.15 ODG
+    "odg_mean": -0.05,      # mean delta ODG (PEAQ advanced) >= -0.05
+    "odg_item": -0.07,      # no item worse than -0.07 ODG (the LC3 test suite's limit with GstPEAQ)
     "visqol_ci": True,      # MOS-LQO: the 95 % CI of the mean delta must include values >= -noise
     "snr_mean": -0.5,       # mean SNR loss <= 0.5 dB
     "segsnr_mean": -0.5,    # mean segSNR loss <= 0.5 dB
@@ -32,7 +33,7 @@ GATE = {
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     flags = {a for a in sys.argv[1:] if a.startswith("--")}
-    summarize(args[0], args[1], args[2:], "--gate" in flags, "--items" in flags)
+    sys.exit(0 if summarize(args[0], args[1], args[2:], "--gate" in flags, "--items" in flags) else 1)
 
 
 def summarize(work, base, conds, gate=False, items=False):
@@ -65,6 +66,7 @@ def summarize(work, base, conds, gate=False, items=False):
                   f"{p} | {same} |")
     print()
 
+    passed = True
     if gate:
         noise = float(os.environ.get("VISQOL_NOISE", "0.02"))
         print(f"Gate against `{base}` (MOS-LQO noise {noise}):\n")
@@ -79,19 +81,22 @@ def summarize(work, base, conds, gate=False, items=False):
             ok.append(dd["snr"].mean() >= GATE["snr_mean"])
             ok.append(dd["segsnr"].mean() >= GATE["segsnr_mean"])
             ok.append(dd["lsd"].mean() <= GATE["lsd_mean"])
+            passed = passed and all(ok)
             print(f"| {c} | {dd['odg'].mean():+.4f} | {dd['odg'].min():+.4f} | {ci95(dd['visqol'])[1]:+.4f} | "
                   f"{dd['snr'].mean():+.3f} | {dd['segsnr'].mean():+.3f} | {dd['lsd'].mean():+.4f} | "
                   f"{'PASS' if all(ok) else 'FAIL'} |")
         print()
 
     if items:
-        for key, lab, _ in METRICS[:2] + METRICS[3:4]:
+        for key, lab, _ in METRICS[:3]:
             print(f"Per item {lab}:\n")
             print("| item | " + " | ".join(c for c in [base] + conds) + " |")
             print("|---|" + "---|" * (1 + len(conds)))
             for i in names:
                 print(f"| {i} | " + " | ".join(f"{data[c][i][key]:.3f}" for c in [base] + conds) + " |")
             print()
+
+    return passed
 
 
 def load(work, cond):

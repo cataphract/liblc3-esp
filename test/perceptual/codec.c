@@ -1,17 +1,18 @@
 /* Copyright 2026 cataphract. Licensed under the Apache License, Version 2.0.
  *
- * Encodes and decodes a 48 kHz stereo 16-bit PCM file as two mono LC3 streams (left, right), the same frame
+ * Encodes and decodes a stereo 16-bit PCM file as two mono LC3 streams (left, right), the same frame
  * duration and size on both channels, the two encoders called one after the other in each interval (they share the
  * fast encoder's scratch buffers, so they must not run concurrently).
  *
- *   codec ENCODE DECODE OCTETS IN.raw OUT.raw [DITHER_SEED [LOSS_PERCENT [FRAME_US]]]
+ *   codec ENCODE DECODE OCTETS IN.raw OUT.raw [DITHER_SEED [LOSS_PERCENT [FRAME_US [RATE]]]]
  *
  * ENCODE and DECODE are the values of lc3_fast_encode and lc3_fast_decode (1 fast integer path, 0 reference float
  * path; 0 needs a build with LC3_REFERENCE_PATHS=1). IN and OUT are interleaved s16le stereo; OUT has the length of
  * IN and is time-aligned with it (the codec delay is removed). DITHER_SEED > 0 adds +-1 LSB of triangular noise to
  * the input first (to measure the noise of the metrics). LOSS_PERCENT > 0 drops that share of the frames, chosen by
  * a fixed pseudo-random sequence (the same frames for every ENCODE and DECODE), and the decoder conceals them.
- * FRAME_US is the frame duration, 10000 (default) or 7500.
+ * FRAME_US is the frame duration, 10000 (default) or 7500. RATE is the sampling rate of the files and of the codec,
+ * 48000 by default.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -22,32 +23,31 @@
 extern int lc3_fast_encode;
 extern int lc3_fast_decode;
 
-enum { SR = 48000 };
-
 static short *read_pcm(const char *path, long *frames);
 static void dither(short *x, long n, unsigned seed);
 
 int main(int argc, char **argv)
 {
     if (argc < 6) {
-        fprintf(stderr, "usage: codec ENCODE DECODE OCTETS IN.raw OUT.raw [DITHER_SEED [LOSS_PERCENT [FRAME_US]]]\n");
+        fprintf(stderr, "usage: codec ENCODE DECODE OCTETS IN.raw OUT.raw [DITHER_SEED [LOSS_PERCENT [FRAME_US [RATE]]]]\n");
         return 2;
     }
     int fast_enc = atoi(argv[1]), fast_dec = atoi(argv[2]), octets = atoi(argv[3]);
     unsigned seed = argc > 6 ? (unsigned)atoi(argv[6]) : 0;
     int loss = argc > 7 ? atoi(argv[7]) : 0;
     int dt_us = argc > 8 ? atoi(argv[8]) : 10000;
+    int sr = argc > 9 ? atoi(argv[9]) : 48000;
     if (dt_us != 7500 && dt_us != 10000) {
         fprintf(stderr, "FRAME_US must be 7500 or 10000\n");
         return 2;
     }
-    int ns = dt_us * SR / 1000000;
+    int ns = dt_us / 100 * sr / 10000;
     long n;
     short *in = read_pcm(argv[4], &n);
     if (seed)
         dither(in, 2 * n, seed);
 
-    int delay = lc3_delay_samples(dt_us, SR);
+    int delay = lc3_delay_samples(dt_us, sr);
     long nfr = (n + delay + ns - 1) / ns;
     short *pad = calloc((size_t)nfr * ns * 2, sizeof(short));
     short *out = calloc((size_t)nfr * ns * 2, sizeof(short));
@@ -58,9 +58,9 @@ int main(int argc, char **argv)
     lc3_decoder_t dec[2];
     for (int c = 0; c < 2; c++) {
         lc3_fast_encode = fast_enc;
-        enc[c] = lc3_setup_encoder(dt_us, SR, 0, malloc(lc3_encoder_size(dt_us, SR)));
+        enc[c] = lc3_setup_encoder(dt_us, sr, 0, malloc(lc3_encoder_size(dt_us, sr)));
         lc3_fast_decode = fast_dec;
-        dec[c] = lc3_setup_decoder(dt_us, SR, 0, malloc(lc3_decoder_size(dt_us, SR)));
+        dec[c] = lc3_setup_decoder(dt_us, sr, 0, malloc(lc3_decoder_size(dt_us, sr)));
         if (!enc[c] || !dec[c]) {
             fprintf(stderr, "setup refused: the selected path is not built (needs LC3_REFERENCE_PATHS=1 for 0)\n");
             return 1;

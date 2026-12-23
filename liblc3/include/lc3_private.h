@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER; compact encoder state. */
+/* Modified by cataphract, 2026: decoder state of the fast decoder (lc3_fast_decode); LC3_REFERENCE_PATHS, LC3_ENCODER, LC3_DECODER, LC3_ENCODER_LTPF; encoder state of the fast encoder (integer LTPF analysis), compact encoder state. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -27,8 +27,8 @@
  * buffers) when the build says it has no reference paths: LC3_REFERENCE_PATHS defined as 0. A header seen without
  * the definition (a build that does not pass it to every file that includes lc3.h) keeps the full state, so the
  * size it gives, as the LC3_ENCODER_MEM_T macros do, is never smaller than the library's. The library and the code
- * that sizes memory with these macros must be compiled with the same LC3_REFERENCE_PATHS (the ESP-IDF component
- * exports it to the components that require it). */
+ * that sizes memory with these macros must be compiled with the same LC3_REFERENCE_PATHS and LC3_ENCODER_LTPF (the
+ * ESP-IDF component exports both to the components that require it). */
 #ifdef LC3_REFERENCE_PATHS
 #define LC3_STATE_COMPACT (!(LC3_REFERENCE_PATHS))
 #else
@@ -50,6 +50,12 @@
 #endif
 #ifndef LC3_DECODER
 #define LC3_DECODER 1
+#endif
+
+/* 1 (default): the fast encoder analyses the pitch for the long term postfilter (LTPF) of the decoder. 0: its frames
+ * never signal a pitch, and its state is smaller. The reference encoder and the decoders do not depend on it. */
+#ifndef LC3_ENCODER_LTPF
+#define LC3_ENCODER_LTPF 1
 #endif
 
 
@@ -137,8 +143,25 @@ typedef struct lc3_ltpf_analysis {
     int tc;
 } lc3_ltpf_analysis_t;
 
+/* The same for the fast encoder: the 12.8 KHz samples before the next frame, normalized correlations in Q15 */
+typedef struct lc3_ltpf_analysis_fx {
+    struct lc3_ltpf_hp50_state hp50;
+    int16_t x_12k8[276];
+    int16_t nc[2];
+    int16_t pitch;
+    int8_t tc;
+    bool active, idle;
+} lc3_ltpf_analysis_fx_t;
+
+/* nbits_off_fx is the smoothed offset of the fast encoder, in Q24. It shares the memory of nbits_off only when there is
+ * no reference encoder to switch to between two frames. */
 typedef struct lc3_spec_analysis {
+#if LC3_STATE_COMPACT
+    union { float nbits_off; int32_t nbits_off_fx; };
+#else
     float nbits_off;
+    int32_t nbits_off_fx;
+#endif
     int nbits_spare;
 } lc3_spec_analysis_t;
 
@@ -150,6 +173,9 @@ struct lc3_encoder {
 #if !LC3_STATE_COMPACT
     lc3_ltpf_analysis_t ltpf;
 #endif
+#if LC3_ENCODER_LTPF
+    lc3_ltpf_analysis_fx_t ltpf_fx;
+#endif
     lc3_spec_analysis_t spec;
 
     int xt_off, xs_off, xd_off;
@@ -157,14 +183,18 @@ struct lc3_encoder {
     float x[1];
 };
 
-/* Compact state (fast encoder only): the last LC3_ENCODER_FAST_HIST samples of the previous frame (int16) and the
- * delay line of the MDCT (LC3_ND int16); the frame samples, the spectrum and the quantized spectrum live in scratch
+/* Compact state (fast encoder only): the last LC3_ENCODER_HIST samples of the previous frame (int16; the attack
+ * detector needs 6, the LTPF analysis LC3_NT) and the delay line of the MDCT (LC3_ND int16); the frame samples, the spectrum and the quantized spectrum live in scratch
  * buffers shared by all encoders */
-#define LC3_ENCODER_FAST_HIST  6
+#if LC3_STATE_COMPACT && !LC3_ENCODER_LTPF
+#define LC3_ENCODER_HIST(sr_hz)  6
+#else
+#define LC3_ENCODER_HIST(sr_hz)  LC3_NT(sr_hz)
+#endif
 
 #if LC3_STATE_COMPACT
 #define LC3_ENCODER_BUFFER_COUNT(dt_us, sr_hz) \
-    ( LC3_ENCODER_FAST_HIST / 2 + ( LC3_ND(dt_us, sr_hz) + 1 ) / 2 )
+    ( LC3_ENCODER_HIST(sr_hz) / 2 + ( LC3_ND(dt_us, sr_hz) + 1 ) / 2 )
 #else
 #define LC3_ENCODER_BUFFER_COUNT(dt_us, sr_hz) \
     ( ( LC3_NS(dt_us, sr_hz) + LC3_NT(sr_hz) ) / 2 + \

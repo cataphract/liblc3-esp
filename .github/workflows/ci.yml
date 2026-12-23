@@ -14,8 +14,12 @@ jobs:
 
   esp32c6:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        idf: [v5.5.6, v6.1.1]
     container:
-      image: espressif/idf:v5.5.6
+      image: espressif/idf:${{ matrix.idf }}
       # the image leaves the runner with almost no free disk: the preinstalled toolchains the build does not need
       # are mounted so that the first step can delete them
       volumes:

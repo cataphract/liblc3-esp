@@ -22,15 +22,45 @@ menu "LC3 codec (liblc3-esp)"
             serve to check the fast code against upstream and are needed by the tests. Leave it off in a product:
             it costs flash, and without an FPU the float code is many times slower. See README.md.
 
+    config LC3_ENCODER_LTPF
+        bool "Pitch analysis (LTPF) in the fast encoder"
+        depends on LC3_ENCODER
+        default y
+        help
+            Lets the fast encoder signal the pitch that drives the long term postfilter of the decoder, which improves
+            voiced sound at low bitrates. The filter has no effect at 48 kHz from 110 bytes (10 ms) or 83 bytes
+            (7.5 ms) per frame and channel: an encoder used only there loses nothing with this option off. Off, it
+            saves CPU time at the other bitrates, internal RAM and encoder state, but the frames of lower rates
+            sound worse. See README.md.
+
     config LC3_ENCODER_HOT_IN_IRAM
         bool "Fast encoder per-frame code in internal RAM"
         depends on LC3_ENCODER
         default y
         help
-            Runs the per-frame code and tables of the fast encoder from internal RAM, so that encoding does not
-            wait on the flash cache it shares with the radio stack. On by default: it saves about a quarter of
-            the encoding time for about 26 kB of internal RAM. Turn it off when internal RAM is short and the
-            encoder has time to spare. See README.md.
+            Runs the per-frame code and tables of the fast encoder, except TNS and LTPF (options below), from
+            internal RAM, so that encoding does not wait on the flash cache it shares with the radio stack. On by
+            default: without it the encoder took half longer on an ESP32-C6 and twice as long on an ESP32-H2, where
+            the decoder, which shares the FFT, took a third longer. It takes about 23 kB of internal RAM. Turn it off
+            when internal RAM is short and there is time to spare. See README.md.
+
+    config LC3_ENCODER_TNS_IN_IRAM
+        bool "Fast encoder TNS code in internal RAM"
+        depends on LC3_ENCODER
+        default y if LC3_ENCODER_HOT_IN_IRAM
+        default n
+        help
+            Runs the temporal noise shaping of the fast encoder, which analyses every frame, from internal RAM. It
+            takes about 2.2 kB. By default it follows LC3_ENCODER_HOT_IN_IRAM. See README.md.
+
+    config LC3_ENCODER_LTPF_IN_IRAM
+        bool "Fast encoder pitch analysis (LTPF) code in internal RAM"
+        depends on LC3_ENCODER_LTPF
+        default n
+        help
+            Runs the pitch analysis from internal RAM, about 3.4 kB. Off by default: the analysis is skipped at 48 kHz
+            from 110 bytes (10 ms) or 83 bytes (7.5 ms) per frame and channel, so there it would gain nothing. Turn
+            it on for lower rates and bitrates when CPU time matters more than internal RAM. See README.md.
 
     config LC3_DECODER_HOT_IN_IRAM
         bool "Fast decoder per-frame code in internal RAM"
@@ -38,7 +68,7 @@ menu "LC3 codec (liblc3-esp)"
         default n
         help
             Runs the per-frame code of the fast decoder from internal RAM. It gains little (under 1 % of the
-            frame time without radio load) for about 11 kB of internal RAM, so it is off by default; turn it on
+            frame time without radio load) for about 13 kB of internal RAM, so it is off by default; turn it on
             when internal RAM is plentiful. See README.md.
 
 endmenu

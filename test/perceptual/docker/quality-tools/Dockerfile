@@ -44,10 +44,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 RUN git clone https://github.com/HSU-ANT/gstpeaq.git . && git checkout "${GSTPEAQ_COMMIT}"
-# The peaq tool prints the model output variables (the MOVs) only when its element's console_output is on; run_eval.py
-# reads them from that output.
-RUN sed -i 's/"console_output", FALSE/"console_output", TRUE/' src/peaq.c && grep -q '"console_output", TRUE' src/peaq.c \
-    && touch ChangeLog && libtoolize && gtkdocize && aclocal -I m4 && autoheader && autoconf && automake --add-missing \
+RUN touch ChangeLog && libtoolize && gtkdocize && aclocal -I m4 && autoheader && autoconf && automake --add-missing \
     && CFLAGS="-O2 -DGST_DISABLE_DEPRECATED" ./configure --prefix=/usr --disable-gtk-doc --disable-man \
     && make -j"$(nproc)" && make install DESTDIR=/out
 

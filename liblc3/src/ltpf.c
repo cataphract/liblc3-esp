@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: integer LTPF synthesis with Q31 filter tables for the fast decoder. */
+/* Modified by cataphract, 2026: integer LTPF synthesis with Q31 filter tables for the fast decoder; integer LTPF analysis for the fast encoder. */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -1244,4 +1244,388 @@ void lc3_ltpf_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     ltpf->active = active;
     ltpf->pitch = pitch;
     memcpy(ltpf_c, c, 2*w * sizeof(int32_t));
+}
+
+
+/* ----------------------------------------------------------------------------
+ *  Integer analysis (fast encoder, lc3_fast_encode 1)
+ * -------------------------------------------------------------------------- */
+
+static void resample_12k8_fx(enum lc3_srate sr,
+    struct lc3_ltpf_hp50_state *hp50, const int16_t *x, int16_t *y, int n);
+static void scale_down_fx(int16_t *x, int n, int nbits);
+static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits);
+static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n);
+static void dot3_fx(const int16_t *a, const int16_t *b, int n, int32_t y[3]);
+static bool detect_pitch_fx(struct lc3_ltpf_analysis_fx *ltpf, const int16_t *x, int n, int *tc);
+static int refine_pitch_fx(const int16_t *x, int n, int tc, int *pitch);
+static int32_t dot_fx(const int16_t *a, const int16_t *b, int n);
+static int normalize_fx(int32_t r, int32_t e0, int32_t e1);
+
+/**
+ * LTPF analysis, see lc3_ltpf_analyse()
+ */
+bool lc3_ltpf_analyse_fx(
+    enum lc3_dt dt, enum lc3_srate sr, struct lc3_ltpf_analysis_fx *ltpf,
+    const int16_t *x, struct lc3_ltpf_data *data, int16_t *work)
+{
+    const int nh = sizeof(ltpf->x_12k8) / sizeof(*ltpf->x_12k8);
+    int n = (1 + dt) * 32;
+
+    /* --- Resampling to 12.8 KHz, then 6.4 KHz with the 114 previous samples --- */
+
+    int16_t *w = work + 4, *x_6k4 = w + nh + 128 + 116;
+    int16_t *u = w + nh + 128 + 180, *v = u + 128;
+
+    w[-4] = w[-3] = w[-2] = w[-1] = 0;  /* the correlations go by 4 lags, past the last one */
+    memcpy(w, ltpf->x_12k8, sizeof(ltpf->x_12k8));
+    resample_12k8_fx(sr, &ltpf->hp50, x, w + nh, n);
+    memcpy(ltpf->x_12k8, w + n, sizeof(ltpf->x_12k8));
+
+    int16_t *x_12k8 = w + nh - (dt == LC3_DT_7M5 ? 44 : 24);
+
+    uint32_t t_6k4 = resample_6k4_fx(x_12k8 - 2*114, x_6k4 - 114, 114 + n/2);
+    x_6k4[-116] = x_6k4[-115] = 0;
+
+    /* --- Pitch detection --- */
+
+    int tc, pitch = 0, nc = 0;
+
+    shift_down_fx(x_6k4 - 114, 114 + n/2, t_6k4, 12);
+    bool pitch_present = detect_pitch_fx(ltpf, x_6k4, n/2, &tc);
+
+    if (pitch_present) {
+        scale_down_fx(x_12k8 - 232, 232 + n + 1, 11);     /* interpolate() reads x[n] */
+        data->pitch_index = refine_pitch_fx(x_12k8, n, tc, &pitch);
+
+        interpolate(x_12k8, n, 0, u);
+        interpolate(x_12k8 - (pitch >> 2), n, pitch & 3, v);
+
+        int32_t d[3];
+        dot3_fx(u, v, n, d);
+        nc = normalize_fx(d[0], d[1], d[2]);
+    }
+
+    /* --- Activation: 0.94, 0.9, 0.84 and 0.1 in Q15 --- */
+
+    if (ltpf->active)
+        data->active = pitch_present && (nc > 29491 ||
+            (nc > 27525 && LC3_ABS(pitch - ltpf->pitch) < 8 && nc - ltpf->nc[0] > -3277));
+    else
+        data->active = pitch_present && (dt == LC3_DT_10M || ltpf->nc[1] > 30802) &&
+            ltpf->nc[0] > 30802 && nc > 30802;
+
+    ltpf->active = data->active;
+    ltpf->pitch = pitch;
+    ltpf->nc[1] = ltpf->nc[0];
+    ltpf->nc[0] = nc;
+
+    return pitch_present;
+}
+
+/**
+ * Null gain of the synthesis filter, see lc3_ltpf_synthesize()
+ */
+bool lc3_ltpf_null_gain(enum lc3_dt dt, enum lc3_srate sr, int nbytes)
+{
+    int nbits = (nbytes*8 * (1 + LC3_DT_10M)) / (1 + dt);
+
+    return nbits / 80 >= 4 + (int)(3 + sr);
+}
+
+/**
+ * Resampling to 12.8 KHz, as resample_12k8[], in one function for all the rates
+ */
+static void resample_12k8_fx(enum lc3_srate sr,
+    struct lc3_ltpf_hp50_state *hp50, const int16_t *x, int16_t *y, int n)
+{
+#if defined(resample_8k_12k8) || defined(resample_16k_12k8)
+    resample_12k8[sr](hp50, x, y, n);
+#else
+    /* h: `p` phases of `w` coefficients, a multiple of 10; `step` phases between two outputs */
+    static const struct { const int16_t *h; uint8_t w, log2_p, step; } r[] = {
+        [LC3_SRATE_8K ] = { h_8k_12k8_q15,  10, 3,  5 },
+        [LC3_SRATE_16K] = { h_16k_12k8_q15, 20, 2,  5 },
+        [LC3_SRATE_24K] = { h_24k_12k8_q15, 30, 3, 15 },
+        [LC3_SRATE_32K] = { h_32k_12k8_q15, 40, 1,  5 },
+        [LC3_SRATE_48K] = { h_48k_12k8_q15, 60, 2, 15 },
+    };
+
+    const int16_t *h = r[sr].h;
+    int w = r[sr].w, log2_p = r[sr].log2_p, step = r[sr].step;
+
+    x -= w - 1;
+
+    int hp = 1 << (log2_p - 1), w2 = w >> 1;
+
+    for (int i = 0; n > 0; n--, i += step) {
+        int ph = i & ((1 << log2_p) - 1);
+        const int16_t *hn = h + ph * w, *he = hn + w;
+        const int16_t *xn = x + (i >> log2_p);
+        int32_t un = 0;
+
+        /* the phases 0 and p/2 are symmetric: the first about the tap w/2 - 1, with a null last tap */
+        if (!(ph & (hp - 1))) {
+            const int16_t *xe = xn + w - 1 - !ph;
+            uint32_t us = ph ? 0 : -(uint32_t)(xn[w2 - 1] * hn[w2 - 1]);
+            for (he = hn + w2; hn < he; hn += 5, xn += 5, xe -= 5) {
+                us += (uint32_t)((xn[0] + xe[ 0]) * hn[0]);
+                us += (uint32_t)((xn[1] + xe[-1]) * hn[1]);
+                us += (uint32_t)((xn[2] + xe[-2]) * hn[2]);
+                us += (uint32_t)((xn[3] + xe[-3]) * hn[3]);
+                us += (uint32_t)((xn[4] + xe[-4]) * hn[4]);
+            }
+            un = (int32_t)us;
+        } else
+        for ( ; hn < he; hn += 10, xn += 10) {
+            un += xn[0] * hn[0]; un += xn[1] * hn[1];
+            un += xn[2] * hn[2]; un += xn[3] * hn[3];
+            un += xn[4] * hn[4]; un += xn[5] * hn[5];
+            un += xn[6] * hn[6]; un += xn[7] * hn[7];
+            un += xn[8] * hn[8]; un += xn[9] * hn[9];
+        }
+
+        *(y++) = (filter_hp50(hp50, un) + (1 << 15)) >> 16;
+    }
+#endif
+}
+
+/**
+ * Shift of the samples right, rounded, until they are within 2^nbits
+ */
+static void scale_down_fx(int16_t *x, int n, int nbits)
+{
+    typedef uint32_t __attribute__((may_alias)) u32a_t;
+    uint32_t t = 0;
+    int i = 0;
+
+    /* x ^ 2x has its highest bit one above that of the magnitude; two samples a word */
+    if ((uintptr_t)x & 2)
+        t = (uint32_t)(x[0] ^ (x[0] << 1)), i = 1;
+    for ( ; i + 4 <= n; i += 4) {
+        uint32_t a = *(const u32a_t *)(x + i), b = *(const u32a_t *)(x + i + 2);
+        t |= (a ^ (a << 1)) | (b ^ (b << 1));
+    }
+    for ( ; i < n; i++)
+        t |= (uint32_t)(x[i] ^ (x[i] << 1));
+
+    shift_down_fx(x, n, ((t | t >> 16) & 0xfffe) >> 1, nbits);
+}
+
+/**
+ * The same, from a value t that has the highest bit of the largest magnitude
+ */
+static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits)
+{
+    int sh = t >> nbits ? 32 - nbits - __builtin_clz(t) : 0;
+    if (sh)
+        for (int i = 0; i < n; i++)
+            x[i] = (x[i] + (1 << (sh - 1))) >> sh;
+}
+
+/**
+ * Resampling to 6.4 KHz, as resample_6k4()
+ * return          A value with the highest bit of the largest magnitude
+ */
+static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n)
+{
+    const int16_t *ye = y + n;
+    uint32_t t = 0;
+
+    for (x--; y < ye; x += 2) {
+        int32_t v = (x[0] * 18477 + (x[-1] + x[1]) * 15424 + (x[-2] + x[2]) * 8105) >> 16;
+        *(y++) = v;
+        t |= (uint32_t)(v ^ (v << 1));
+    }
+
+    return (t & 0xfffe) >> 1;
+}
+
+/**
+ * Dot products a.b, a.a and b.b
+ */
+static void dot3_fx(const int16_t *a, const int16_t *b, int n, int32_t y[3])
+{
+    int32_t ab = 0, aa = 0, bb = 0;
+    for (const int16_t *ae = a + n; a < ae; a++, b++) {
+        int32_t u = *a, v = *b;
+        ab += u * v, aa += u * u, bb += v * v;
+    }
+    y[0] = ab, y[1] = aa, y[2] = bb;
+}
+
+/**
+ * Correlations of n samples (a multiple of 4) of a at 4 lags:
+ * y[k] = sum( a[i] * b[i-k] )
+ */
+static inline void correlate_4_fx(const int16_t *a, const int16_t *b, int n, int32_t y[4])
+{
+    int32_t y0 = 0, y1 = 0, y2 = 0, y3 = 0, v;
+    int32_t b1 = b[-1], b2 = b[-2], b3 = b[-3], b0;
+
+    for (const int16_t *ae = a + n; a < ae; a += 4, b += 4) {
+        v = a[0], b0 = b[0];
+        y0 += v * b0, y1 += v * b1, y2 += v * b2, y3 += v * b3;
+        v = a[1], b3 = b[1];
+        y0 += v * b3, y1 += v * b0, y2 += v * b1, y3 += v * b2;
+        v = a[2], b2 = b[2];
+        y0 += v * b2, y1 += v * b3, y2 += v * b0, y3 += v * b1;
+        v = a[3], b1 = b[3];
+        y0 += v * b1, y1 += v * b2, y2 += v * b3, y3 += v * b0;
+    }
+
+    y[0] = y0, y[1] = y1, y[2] = y2, y[3] = y3;
+}
+
+/**
+ * Correlations of a and b at nc lags, rounded up to a multiple of 4
+ */
+static __attribute__((noinline)) void correlate_fx(
+    const int16_t *a, const int16_t *b, int n, int32_t *y, int nc)
+{
+    for ( ; nc > 0; nc -= 4, b -= 4, y += 4)
+        correlate_4_fx(a, b, n, y);
+}
+
+static int32_t dot_fx(const int16_t *a, const int16_t *b, int n)
+{
+    int32_t v = 0;
+    for (const int16_t *ae = a + n; a < ae; a += 4, b += 4)
+        v += a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    return v;
+}
+
+/**
+ * Normalized correlation r / sqrt(e0 e1) in Q15, 0 when negative or when an
+ * energy is null
+ */
+static int normalize_fx(int32_t r, int32_t e0, int32_t e1)
+{
+    if (r <= 0 || e0 <= 0 || e1 <= 0)
+        return 0;
+
+    /* p = e0 e1 / 2^(2 k) in [2^30, 2^32) when it is large, and its square root */
+    uint64_t e = (uint64_t)(uint32_t)e0 * (uint32_t)e1;
+    int k = (uint32_t)(e >> 32) ? (33 - __builtin_clz((uint32_t)(e >> 32))) >> 1 : 0;
+    uint32_t p = (uint32_t)(e >> (2*k)), d = 0;
+
+    for (uint32_t b = 1u << 15; b; b >>= 1)
+        if ((d + b) * (d + b) <= p)
+            d += b;
+
+    uint32_t q = (uint32_t)(((uint64_t)(uint32_t)r << 15) >> k) / d;
+    return LC3_MIN(q, 32767);
+}
+
+/**
+ * Pitch detection, see detect_pitch()
+ */
+static bool detect_pitch_fx(struct lc3_ltpf_analysis_fx *ltpf,
+    const int16_t *x, int n, int *tc)
+{
+    const int r0 = 17, nr = 98;
+    int32_t r[100];
+
+    correlate_fx(x, x - r0, n, r, nr);
+
+    /* weights 1 - 0.5 i / (nr-1), in Q32 / 2 */
+    int t1 = 0;
+    int32_t rw_max = r[0] >> 1, w = INT32_MAX;
+    for (int i = 1; i < nr; i++) {
+        w -= 11069503;      /* 2^31 / 194 */
+        int32_t rw = (int32_t)(((int64_t)r[i] * w) >> 32);
+        if (rw_max < rw)
+            rw_max = rw, t1 = i;
+    }
+
+    int t2 = LC3_MAX(0, ltpf->tc - 4);
+    for (int i = t2 + 1; i <= LC3_MIN(nr-1, ltpf->tc + 4); i++)
+        if (r[t2] < r[i])
+            t2 = i;
+
+    const int16_t *x1 = x - (r0 + t1), *x2 = x - (r0 + t2);
+    int32_t e = dot_fx(x, x, n);
+    int nc1 = normalize_fx(r[t1], e, dot_fx(x1, x1, n));
+    int nc2 = t2 == t1 ? nc1 : normalize_fx(r[t2], e, dot_fx(x2, x2, n));
+
+    bool t1sel = nc2 * 20 <= nc1 * 17;
+    ltpf->tc = t1sel ? t1 : t2;
+
+    *tc = r0 + ltpf->tc;
+    return (t1sel ? nc1 : nc2) > 19661;
+}
+
+/**
+ * Interpolated correlation, see interpolate_corr()
+ */
+static int32_t interpolate_corr_fx(const int32_t *x, int d)
+{
+    static const int32_t h4[][8] = {        /* Q31 */
+        {   32979513, -101567946,  179484729, 1929811018,
+           179484729, -101567946,   32979513,          0 },
+        {    5895855,    9874848, -162007161, 1755543543,
+           709061672, -227280900,   61594859,   -6173072 },
+        {   -6445137,   63359036, -279827891, 1295570458,
+          1295570458, -279827891,   63359036,   -6445137 },
+        {   -6173072,   61594859, -227280900,  709061672,
+          1755543543, -162007161,    9874848,    5895855 },
+    };
+
+    const int32_t *h = h4[d & 3];
+    x -= d < 0 ? 4 : 3;
+
+    int32_t y = 0;
+    for (int i = 0; i < 7 + (d != 0); i++)
+        y += (int32_t)(((int64_t)x[i] * h[i]) >> 32);
+    return y;
+}
+
+/**
+ * Pitch-lag parameter, see refine_pitch()
+ */
+static int refine_pitch_fx(const int16_t *x, int n, int tc, int *pitch)
+{
+    int32_t r[20];
+
+    int r0 = LC3_MAX( 32, 2*tc - 4);
+    int nr = LC3_MIN(228, 2*tc + 4) - r0 + 1;
+
+    correlate_fx(x, x - (r0 - 4), n, r, (nr + 8) & ~3);
+    if ((nr + 8) & 3)
+        for (int i = (nr + 8) & ~3; i < nr + 8; i++)
+            r[i] = dot_fx(x, x - (r0 - 4) - i, n);
+
+    uint32_t t = 1;
+    for (int i = 0; i < nr + 8; i++)
+        t |= (uint32_t)(r[i] ^ (r[i] >> 31));
+    int sh = LC3_MAX(__builtin_clz(t) - 2, 0);
+    for (int i = 0; i < nr + 8; i++)
+        r[i] = (int32_t)((uint32_t)r[i] << sh);
+
+    int e = 0, f = 0;
+    for (int i = 1; i < nr; i++)
+        if (r[4+e] < r[4+i])
+            e = i;
+
+    const int32_t *re = r + 4 + e;
+    e += r0;
+
+    int32_t dm = interpolate_corr_fx(re, 0), d;
+    for (int i = 1; i <= 3; i++) {
+        if (e >= 127 && ((i & 1) | (e >= 157)))
+            continue;
+
+        if ((d = interpolate_corr_fx(re, i)) > dm)
+            dm = d, f = i;
+
+        if (e > 32 && (d = interpolate_corr_fx(re, -i)) > dm)
+            dm = d, f = -i;
+    }
+
+    e -=   (f < 0);
+    f += 4*(f < 0);
+
+    *pitch = 4*e + f;
+    return e < 127 ? 4*e +  f       - 128 :
+           e < 157 ? 2*e + (f >> 1) + 126 : e + 283;
 }
