@@ -607,7 +607,7 @@ static int analyze_fast(struct lc3_encoder *encoder,
 
     lc3_tns_analyze_fx(dt, side->bw, nn_flag, nbytes, &side->tns, (int32_t *)X);
 
-    lc3_spec_analyze_fx(dt, sr,
+    lc3_spec_analyze_fx(dt, sr, side->bw,
         nbytes, side->pitch_present, &side->tns,
         &encoder->spec, X, h, fast_q_scratch, &side->spec);
 
@@ -778,7 +778,7 @@ static void encode(struct lc3_encoder *encoder,
         lc3_ltpf_put_data(&bits, &side->ltpf);
 
     if (side->fast)
-        lc3_spec_encode_fx(&bits, dt, sr, bw, nbytes, &side->spec, fast_q_scratch);
+        lc3_spec_encode_fx(&bits, dt, sr, nbytes, &side->spec, fast_q_scratch);
 #if LC3_REFERENCE_PATHS
     else
         lc3_spec_encode(&bits, dt, sr, bw, nbytes, &side->spec, xf);

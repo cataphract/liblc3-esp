@@ -34,6 +34,7 @@
 typedef struct lc3_spec_side {
     int g_idx, nq;
     bool lsb_mode;
+    int nf;     /* noise factor, set by lc3_spec_analyze_fx() only */
 } lc3_spec_side_t;
 
 
@@ -58,12 +59,11 @@ void lc3_spec_analyze(
  * lc3_spec_analyze_fx_ready() builds its gain tables (also built at the first analysis otherwise). */
 void lc3_spec_analyze_fx_ready(void);
 void lc3_spec_analyze_fx(
-    enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw, int nbytes,
     bool pitch, const lc3_tns_data_t *tns, lc3_spec_analysis_t *spec,
     const int32_t *x, int h, int32_t *q, lc3_spec_side_t *side);
 void lc3_spec_encode_fx(lc3_bits_t *bits,
-    enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw,
-    int nbytes, const lc3_spec_side_t *side, int32_t *q);
+    enum lc3_dt dt, enum lc3_srate sr, int nbytes, const lc3_spec_side_t *side, int32_t *q);
 
 /**
  * Put spectral quantization side data

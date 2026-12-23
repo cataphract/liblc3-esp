@@ -56,7 +56,7 @@ items (worst item):
 | frame, bytes per channel | reference encoder | fast encoder |
 | --- | --- | --- |
 | 10 ms, 120 B | -0.181 (-0.361) | -0.174 (-0.346) |
-| 7.5 ms, 90 B | -0.227 (-0.471) | -0.218 (-0.451) |
+| 7.5 ms, 90 B | -0.227 (-0.471) | -0.217 (-0.451) |
 
 The fast encoder and decoder pass the encoder, decoder and encoder-decoder tests of the Bluetooth LC3 conformance
 software (V1.0.10) at 8, 16, 24, 32 and 48 kHz, 7.5 and 10 ms (run with GstPEAQ; not a qualification). See
@@ -67,7 +67,7 @@ Decoder (decoding the reference encoder's streams to 16-bit PCM):
 | condition | ODG reference decoder | ODG fast decoder | SNR fast vs reference, mean / worst item | max deviation |
 | --- | --- | --- | --- | --- |
 | 48 kHz stereo, 120 B | -0.181 | -0.181 | 85.3 / 75.0 dB | 6 LSB |
-| 16 kHz, 40 B | -1.573 | -1.572 | 85.2 / 74.3 dB | 1 LSB |
+| 16 kHz, 40 B | -1.465 | -1.465 | 85.2 / 74.3 dB | 1 LSB |
 
 Details and measurement methods: [docs/fast-encoder.md](docs/fast-encoder.md),
 [docs/fast-decoder.md](docs/fast-decoder.md).

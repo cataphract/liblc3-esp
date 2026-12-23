@@ -123,24 +123,22 @@ Fast encoder against the reference encoder (FACT; `docs/fast-encoder.md` has the
 | rate, frame, bytes per channel | reference | fast | fast minus reference, per item | gate |
 | --- | --- | --- | --- | --- |
 | 48 kHz, 10 ms, 120 B | -0.181 (-0.361) | -0.174 (-0.346, cut_and_run) | mean +0.007, worst -0.002 (castanets) | PASS |
-| 48 kHz, 7.5 ms, 90 B | -0.227 (-0.471) | -0.218 (-0.451, cut_and_run) | mean +0.009, worst +0.000 (glockenspiel) | PASS |
-| 48 kHz, 10 ms, 100 B | -0.411 (-0.746) | -0.411 (-0.746) | mean -0.001, worst -0.014 (werq) | PASS |
-| 48 kHz, 7.5 ms, 75 B | -0.475 (-0.877) | -0.475 (-0.876) | mean +0.000, worst -0.021 (werq) | PASS |
-| 16 kHz, 10 ms, 40 B | -1.573 (-3.200) | -1.573 (-3.206) | mean +0.000, worst -0.038 (organ_bach) | PASS |
-| 16 kHz, 7.5 ms, 30 B | -1.888 (-3.475) | -1.891 (-3.497) | mean -0.003, worst -0.062 (organ_bach) | PASS |
+| 48 kHz, 7.5 ms, 90 B | -0.227 (-0.471) | -0.217 (-0.451, cut_and_run) | mean +0.010, worst +0.000 (glockenspiel) | PASS |
+| 48 kHz, 10 ms, 100 B | -0.411 (-0.746) | -0.410 (-0.746) | mean +0.000, worst -0.005 (harpsichord) | PASS |
+| 48 kHz, 7.5 ms, 75 B | -0.475 (-0.877) | -0.474 (-0.876) | mean +0.001, worst -0.003 (werq) | PASS |
+| 16 kHz, 10 ms, 40 B | -1.465 (-2.340) | -1.466 (-2.347) | mean -0.001, worst -0.007 (organ_bach) | PASS |
+| 16 kHz, 7.5 ms, 30 B | -1.794 (-3.037) | -1.796 (-3.047) | mean -0.002, worst -0.016 (soprano) | PASS |
 
 The reference encoder's other scores at 10 ms, 120 B are in the table of section 2 (MOS-LQO 4.674, SNR 31.56 dB).
-
-At 16 kHz, 30 B the encoder is close to the limit, so a small change of its output can fail there.
 
 The LTPF is active at the last four settings only. The same encoder built with `CONFIG_LC3_ENCODER_LTPF=n` (FACT):
 
 | rate, frame, bytes per channel | with LTPF, minus reference | without LTPF, minus reference | gate without |
 | --- | --- | --- | --- |
-| 48 kHz, 10 ms, 100 B | mean -0.001, worst -0.014 (werq) | mean +0.055, worst -0.007 (harpsichord) | PASS |
-| 48 kHz, 7.5 ms, 75 B | mean +0.000, worst -0.021 (werq) | mean +0.058, worst -0.014 (harpsichord) | PASS |
-| 16 kHz, 10 ms, 40 B | mean +0.000, worst -0.038 (organ_bach) | mean +0.076, worst -0.618 (soprano) | FAIL |
-| 16 kHz, 7.5 ms, 30 B | mean -0.003, worst -0.062 (organ_bach) | mean +0.136, worst -0.451 (soprano) | FAIL |
+| 48 kHz, 10 ms, 100 B | mean +0.000, worst -0.005 (harpsichord) | mean +0.055, worst -0.007 (harpsichord) | PASS |
+| 48 kHz, 7.5 ms, 75 B | mean +0.001, worst -0.003 (werq) | mean +0.059, worst -0.015 (harpsichord) | PASS |
+| 16 kHz, 10 ms, 40 B | mean -0.001, worst -0.007 (organ_bach) | mean +0.076, worst -0.649 (soprano) | FAIL |
+| 16 kHz, 7.5 ms, 30 B | mean -0.002, worst -0.016 (soprano) | mean +0.140, worst -0.525 (soprano) | FAIL |
 
 So the gate detects a missing LTPF at 16 kHz, but not at 48 kHz, where PEAQ scores these items slightly better without it.
 The conformance tests of section 6 do fail at 48 kHz without the LTPF.

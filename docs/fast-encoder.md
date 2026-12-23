@@ -32,6 +32,7 @@ Host gate (`sh test/run.sh`, gcc):
   frames, in near silence on 97.78 % and 95.32 % (`test/sns_accuracy.c`).
 * Integer TNS analysis against the float one: same filters on over 99.6 % of the frames that use one, never more than
   one quantization step away; filtered spectrum within 99 dB (`test/tns_accuracy.c`).
+* Integer noise level against the float one: the same on at least 99.9 % of random spectra (`test/noise_accuracy.c`).
 * Integer LTPF analysis against the float one, on frames that are not quiet: same pitch flag and same activation on at
   least 99.9 %, pitch index within 1 on at least 99.9 % (`test/ltpf_accuracy.c`).
 * Quality gate (`test/quality.c`): fast against reference encoder, both decoded by the reference decoder, 4 generated
@@ -48,7 +49,7 @@ advanced ODG from GstPEAQ at 48 kHz. The lower rates are covered by the conforma
 | condition | reference | fast | fast minus reference, per item |
 | --- | --- | --- | --- |
 | 48 kHz, 10 ms, 120 B | ODG -0.181 (worst item -0.361) | ODG -0.174 (-0.346) | ODG mean +0.007, worst -0.002 (castanets) |
-| 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.218 (-0.451) | ODG mean +0.009, worst +0.000 (glockenspiel) |
+| 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.217 (-0.451) | ODG mean +0.010, worst +0.000 (glockenspiel) |
 
 How the PEAQ scores are produced, with the tools, corpus and acceptance gate: [quality-eval.md](quality-eval.md).
 

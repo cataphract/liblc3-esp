@@ -1513,24 +1513,26 @@ static void put_lsb_fx(lc3_bits_t *bits, int nbits, const int32_t *x, int n)
 /**
  * Noise level estimation, integer (see estimate_noise)
  *
- * The first loop sums the values at the centre of the zero runs, each below 10 in magnitude. The second loop of the
- * float version counts the coefficients from n on as zero while it still reads the quantized values at the centre of
- * the window, which can be large past n: it becomes a sum over the tail. The tail terms are summed modulo 2^32 and
- * ORed: a term of 4096 or more makes the level nf = 0 (the sum then is at least 7.5 ns, as ns <= 480).
+ * q holds the quantized values in Q4, cut to that precision: enough to find the zero runs (below 10 in magnitude), not
+ * for the mean level in them, which decides nf. The magnitudes are summed on the spectrum x in Q(4+h) instead, and the
+ * sum is scaled by the inverse gain, gm / 2^gs with the gs of quantize_nbits_fx(). The second loop of the float version
+ * counts the coefficients from n on as zero while it still reads the values at the centre of the window: it becomes a
+ * sum over the tail.
  */
-static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw, const int32_t *x, int n)
+static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
+    const int32_t *x, int h, int g_int, const int32_t *q, int n)
 {
     int bw_stop = lc3_ne(dt, (enum lc3_srate)LC3_MIN(bw, LC3_BANDWIDTH_FB));
     int w = 1 + (dt >= LC3_DT_7M5) + (dt>= LC3_DT_10M);
 
-    uint32_t sum = 0, big = 0;
+    uint64_t sum = 0;
     int i, ns = 0, z = 0, end = LC3_MIN(n, bw_stop);
 
     for (i = 6 * (1 + dt) - w; i < end; i++) {
-        if ((uint32_t)(x[i] + 9) > 18)
+        if ((uint32_t)(q[i] + 9) > 18)
             z = 0;
         else if (++z > 2*w)
-            sum += fx_abs(x[i - w]), ns++;
+            sum += (uint32_t)fx_abs(x[i - w]), ns++;
     }
 
     /* the coefficients i = i .. bw_stop + w - 1 count as zero: from the one that makes z > 2 w, each adds x[i - w] */
@@ -1539,22 +1541,29 @@ static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw, const int32_
     if (i < bw_stop + w) {
         ns += bw_stop + w - i;
 
-        for (i -= w; i < bw_stop; i++) {
-            uint32_t a = (uint32_t)fx_abs(x[i]);
-            sum += a;
-            big |= a;
-        }
+        for (i -= w; i < bw_stop; i++)
+            sum += (uint32_t)fx_abs(x[i]);
     }
 
-    /* nf = 8 - (int)(16 * sum_float / ns + 0.5), with sum_float = (sum + ns / 2) / 16: the quantizer truncates the
-     * values to Q4, half a unit on average, which would set the level of the noise too low */
-    int nf = ns ? 8 - (int)((sum + ns) / ns) : 8;
+    /* v = 16 * sum_float in Q8 and nf = 8 - (int)(v / ns + 0.5), 0 from v = 7.5 ns on. The sum is cut to its 32
+     * highest bits; a product of over 32 bits that needs a left shift is above that limit too. */
+    uint32_t hi = (uint32_t)(sum >> 32);
+    int sh = hi ? 32 - __builtin_clz(hi) : 0;
+    int r = fx_gs[g_int - FX_G_MIN] + h - sh - 8;
+    uint64_t v = (uint64_t)(uint32_t)(sum >> sh) * fx_gm[g_int - FX_G_MIN];
 
-    return big >> 12 ? 0 : LC3_CLIP(nf, 0, 7);
+    if (r < 0 && v >> 32)
+        return 0;
+
+    v = r < 0 ? v << -r : v >> r;
+    if (v >= (uint32_t)ns * (15 << 7))
+        return ns ? 0 : 7;
+
+    return LC3_MIN(8 - (int)(((uint32_t)v + ((uint32_t)ns << 7)) / ((uint32_t)ns << 8)), 7);
 }
 
 void lc3_spec_analyze_fx(
-    enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw, int nbytes,
     bool pitch, const lc3_tns_data_t *tns,
     struct lc3_spec_analysis *spec,
     const int32_t *x, int h, int32_t *q, struct lc3_spec_side *side)
@@ -1596,16 +1605,16 @@ void lc3_spec_analyze_fx(
             x, h, q, &side->nq, nbits_budget, &side->lsb_mode);
 
     side->g_idx = g_int + g_adj + g_off;
+    side->nf = estimate_noise_fx(dt, bw, x, h, g_int + g_adj, q, side->nq);
 }
 
 void lc3_spec_encode_fx(lc3_bits_t *bits,
-    enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw,
-    int nbytes, const lc3_spec_side_t *side, int32_t *q)
+    enum lc3_dt dt, enum lc3_srate sr, int nbytes, const lc3_spec_side_t *side, int32_t *q)
 {
     bool lsb_mode = side->lsb_mode;
     int nq = side->nq;
 
-    put_noise_factor(bits, estimate_noise_fx(dt, bw, q, nq));
+    put_noise_factor(bits, side->nf);
 
     put_quantized_fx(bits, dt, sr, nbytes, q, nq, lsb_mode);
 

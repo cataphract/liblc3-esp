@@ -1,6 +1,6 @@
 {
  "c6_encode": {
-  "iram": 19044,
+  "iram": 19426,
   "ram": 10201,
   "flash": 78631
  },
@@ -10,12 +10,12 @@
   "flash": 73665
  },
  "h2_bench": {
-  "iram": 19044,
+  "iram": 19426,
   "ram": 10205,
   "flash": 96821
  },
  "h2_bench_iram": {
-  "iram": 34550,
+  "iram": 35374,
   "ram": 10205,
   "flash": 96853
  }
