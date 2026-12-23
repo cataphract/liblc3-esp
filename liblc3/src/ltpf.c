@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: integer LTPF synthesis with Q31 filter tables for the fast decoder; integer LTPF analysis for the fast encoder. */
+/* Modified by cataphract, 2026: integer LTPF synthesis with Q31 filter tables for the fast decoder; integer LTPF analysis for the fast encoder; ESP32-S3 vector code (LC3_S3_VECTOR) */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -22,6 +22,9 @@
 
 #include "ltpf_neon.h"
 #include "ltpf_arm.h"
+#if LC3_S3_VECTOR
+#include "tns_ltpf.h"
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -1276,6 +1279,12 @@ bool lc3_ltpf_analyse_fx(
 
     int16_t *w = work + 4, *x_6k4 = w + nh + 128 + 116;
     int16_t *u = w + nh + 128 + 180, *v = u + 128;
+#if LC3_S3_VECTOR
+    /* w, x_6k4 - 114, u and v are aligned on 16 bytes */
+    w = (int16_t *)(((uintptr_t)work + 15) & ~(uintptr_t)15) + 8;
+    x_6k4 = w + nh + 128 + 4 + 114;
+    u = w + nh + 128 + 4 + 192, v = u + 128;
+#endif
 
     w[-4] = w[-3] = w[-2] = w[-1] = 0;  /* the correlations go by 4 lags, past the last one */
     memcpy(w, ltpf->x_12k8, sizeof(ltpf->x_12k8));
@@ -1298,8 +1307,13 @@ bool lc3_ltpf_analyse_fx(
         scale_down_fx(x_12k8 - 232, 232 + n + 1, 11);     /* interpolate() reads x[n] */
         data->pitch_index = refine_pitch_fx(x_12k8, n, tc, &pitch);
 
+#if LC3_S3_VECTOR
+        s3_ltpf_interpolate(x_12k8, n, 0, u);
+        s3_ltpf_interpolate(x_12k8 - (pitch >> 2), n, pitch & 3, v);
+#else
         interpolate(x_12k8, n, 0, u);
         interpolate(x_12k8 - (pitch >> 2), n, pitch & 3, v);
+#endif
 
         int32_t d[3];
         dot3_fx(u, v, n, d);
@@ -1356,6 +1370,11 @@ static void resample_12k8_fx(enum lc3_srate sr,
 
     x -= w - 1;
 
+#if LC3_S3_VECTOR
+    /* the work buffer has room for this after y */
+    int16_t *tmp = (int16_t *)(((uintptr_t)(y + n) + 15) & ~(uintptr_t)15);
+    s3_ltpf_resample_12k8(h, w, log2_p, step, (int64_t *)hp50, x, y, n, tmp);
+#else
     int hp = 1 << (log2_p - 1), w2 = w >> 1;
 
     for (int i = 0; n > 0; n--, i += step) {
@@ -1388,6 +1407,7 @@ static void resample_12k8_fx(enum lc3_srate sr,
         *(y++) = (filter_hp50(hp50, un) + (1 << 15)) >> 16;
     }
 #endif
+#endif
 }
 
 /**
@@ -1395,6 +1415,9 @@ static void resample_12k8_fx(enum lc3_srate sr,
  */
 static void scale_down_fx(int16_t *x, int n, int nbits)
 {
+#if LC3_S3_VECTOR
+    shift_down_fx(x, n, lc3_s3_magnitude_s16(x, n), nbits);
+#else
     typedef uint32_t __attribute__((may_alias)) u32a_t;
     uint32_t t = 0;
     int i = 0;
@@ -1410,6 +1433,7 @@ static void scale_down_fx(int16_t *x, int n, int nbits)
         t |= (uint32_t)(x[i] ^ (x[i] << 1));
 
     shift_down_fx(x, n, ((t | t >> 16) & 0xfffe) >> 1, nbits);
+#endif
 }
 
 /**
@@ -1417,10 +1441,14 @@ static void scale_down_fx(int16_t *x, int n, int nbits)
  */
 static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits)
 {
+#if LC3_S3_VECTOR
+    s3_ltpf_shift_down(x, n, t, nbits);
+#else
     int sh = t >> nbits ? 32 - nbits - __builtin_clz(t) : 0;
     if (sh)
         for (int i = 0; i < n; i++)
             x[i] = (x[i] + (1 << (sh - 1))) >> sh;
+#endif
 }
 
 /**
@@ -1429,6 +1457,11 @@ static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits)
  */
 static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n)
 {
+#if LC3_S3_VECTOR
+    static const int16_t c[4] __attribute__((aligned(8))) = { 8105, 15424, 18477 };
+    lc3_s3_resample_6k4(x - 3, y, (n + 7) >> 3, c);
+    return lc3_s3_magnitude_s16(y, n);
+#endif
     const int16_t *ye = y + n;
     uint32_t t = 0;
 
@@ -1446,6 +1479,11 @@ static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n)
  */
 static void dot3_fx(const int16_t *a, const int16_t *b, int n, int32_t y[3])
 {
+#if LC3_S3_VECTOR
+    lc3_s3_correlate(a, b, n >> 5, y, 1, 0);
+    y[1] = lc3_s3_energy(a, n >> 3), y[2] = lc3_s3_energy(b, n >> 3);
+    return;
+#endif
     int32_t ab = 0, aa = 0, bb = 0;
     for (const int16_t *ae = a + n; a < ae; a++, b++) {
         int32_t u = *a, v = *b;
@@ -1483,12 +1521,20 @@ static inline void correlate_4_fx(const int16_t *a, const int16_t *b, int n, int
 static __attribute__((noinline)) void correlate_fx(
     const int16_t *a, const int16_t *b, int n, int32_t *y, int nc)
 {
+#if LC3_S3_VECTOR
+    int16_t aa[128 + 16] LC3_S3_ALIGNED;
+    lc3_s3_correlate(aa, b, s3_ltpf_align(a, aa, n), y, nc, -2);
+    return;
+#endif
     for ( ; nc > 0; nc -= 4, b -= 4, y += 4)
         correlate_4_fx(a, b, n, y);
 }
 
 static int32_t dot_fx(const int16_t *a, const int16_t *b, int n)
 {
+#if LC3_S3_VECTOR
+    return lc3_s3_energy(a, n >> 3);    /* only called with a = b */
+#endif
     int32_t v = 0;
     for (const int16_t *ae = a + n; a < ae; a += 4, b += 4)
         v += a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
@@ -1590,10 +1636,14 @@ static int refine_pitch_fx(const int16_t *x, int n, int tc, int *pitch)
     int r0 = LC3_MAX( 32, 2*tc - 4);
     int nr = LC3_MIN(228, 2*tc + 4) - r0 + 1;
 
+#if LC3_S3_VECTOR
+    correlate_fx(x, x - (r0 - 4), n, r, nr + 8);
+#else
     correlate_fx(x, x - (r0 - 4), n, r, (nr + 8) & ~3);
     if ((nr + 8) & 3)
         for (int i = (nr + 8) & ~3; i < nr + 8; i++)
             r[i] = dot_fx(x, x - (r0 - 4) - i, n);
+#endif
 
     uint32_t t = 1;
     for (int i = 0; i < nr + 8; i++)

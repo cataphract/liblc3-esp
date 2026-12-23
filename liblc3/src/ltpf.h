@@ -61,7 +61,11 @@ bool lc3_ltpf_analyse(enum lc3_dt dt, enum lc3_srate sr,
  * The decisions are those of lc3_ltpf_analyse(), except for values within
  * rounding of a threshold or of one another.
  */
+#if LC3_S3_VECTOR
+#define LC3_LTPF_ANALYSE_FX_WORK  ( 8 + 412 + 4 + 512 + 24 )   /* aligned inside; tables and reads past the end */
+#else
 #define LC3_LTPF_ANALYSE_FX_WORK  ( 4 + 404 + 180 + 2*128 )
+#endif
 
 bool lc3_ltpf_analyse_fx(enum lc3_dt dt, enum lc3_srate sr,
     lc3_ltpf_analysis_fx_t *ltpf, const int16_t *x, lc3_ltpf_data_t *data, int16_t *work);
