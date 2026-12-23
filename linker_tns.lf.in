@@ -9,3 +9,11 @@ entries:
     tns:quantize_rc_fx (noflash)
     tns:headroom_shift_fx (noflash)
     tns:forward_filtering_fx (noflash)
+    if LC3_S3_VECTOR = y:
+        tns_ltpf:lc3_s3_magnitude_s32 (noflash)
+        tns_ltpf:lc3_s3_round_s32_s16 (noflash)
+        tns_ltpf:lc3_s3_correlate (noflash)
+        tns_ltpf:lc3_s3_shift_s32 (noflash)
+        tns_ltpf:lc3_s3_unshift_s32 (noflash)
+        tns_ltpf:lc3_s3_lattice_4 (noflash)
+        tns_ltpf:lc3_s3_reflection (noflash)

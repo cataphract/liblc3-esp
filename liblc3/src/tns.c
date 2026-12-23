@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: integer TNS synthesis for the fast decoder; integer TNS analysis for the fast encoder. */
+/* Modified by cataphract, 2026: integer TNS synthesis for the fast decoder; integer TNS analysis for the fast encoder; ESP32-S3 vector code (LC3_S3_VECTOR). */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -19,6 +19,9 @@
 
 #include "tns.h"
 #include "tables.h"
+#if LC3_S3_VECTOR
+#include "tns_ltpf.h"
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -717,7 +720,9 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
         715827883, 714416276, 710198187, 703223244, 693573360,
         681361235, 666725621, 649836062, 630875698 };
 
+#if !LC3_S3_VECTOR
     int16_t y[76 + 12];     /* a subdivision and zeros: the lags are read 4 by 4 */
+#endif
 
     for (int k = 0; k < 9; k++)
         r[k] = 0;
@@ -725,6 +730,12 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
     for (int s = 0; s < 3; s++) {
         int n = len[s];
 
+#if LC3_S3_VECTOR
+        int32_t cx[9];
+        *mag |= s3_tns_autocorr(x, n, cx);
+        int32_t e = cx[0];
+        x += n;
+#else
         /* 12 bits and the sign: the sum of 76 products holds in 32 bits */
         uint32_t t = 0;
         for (int i = 0; i < n; i++)
@@ -740,6 +751,7 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
         for (int i = n; i < n + 12; i++)
             y[i] = 0;
         x += n;
+#endif
 
         if (!e) {
             for (int k = 1; k < 9; k++)
@@ -752,8 +764,12 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
         uint32_t inv = tns_inv((uint32_t)e << e_sh);
 
         for (int k = 1; k < 9; k += 4) {
+#if LC3_S3_VECTOR
+            const int32_t *c = cx + k;
+#else
             int32_t c[4];
             autocorr_4_fx(y, n, k, c);
+#endif
             for (int i = 0; i < 4; i++) {
                 int32_t q = (int32_t)(((int64_t)(int32_t)((uint32_t)c[i] << e_sh) * inv) >> 32);   /* Q29 */
                 r[k+i] += tns_mulh(q, window[k+i]) * 4;
@@ -773,6 +789,9 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
  */
 static int32_t reflection_fx(int32_t r[9], int32_t rc[8])
 {
+#if LC3_S3_VECTOR
+    return lc3_s3_reflection(r, rc);
+#endif
     int32_t v[9];
     int m;
 
@@ -869,9 +888,13 @@ static int quantize_rc_fx(const int32_t rc[8], int rc_q[8])
  */
 static int headroom_shift_fx(const int32_t *x, int n)
 {
+#if LC3_S3_VECTOR
+    uint32_t t = lc3_s3_magnitude_s32(x, n);
+#else
     uint32_t t = 0;
     for (int i = 0; i < n; i++)
         t |= (uint32_t)(x[i] ^ (x[i] >> 31));
+#endif
     return t ? 9 - __builtin_clz(t) : 0;
 }
 
@@ -893,6 +916,9 @@ static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int3
         rc[k] = rc_q[k] < 0 ? -v : v;
     }
 
+#if LC3_S3_VECTOR
+    s3_tns_forward_filtering(x, n, rc, m, s, sh);
+#else
     /* always the 8 stages, on registers: a null coefficient only delays its state */
     int32_t s0 = s[0], s1 = s[1], s2 = s[2], s3 = s[3];
     int32_t s4 = s[4], s5 = s[5], s6 = s[6], s7 = s[7];
@@ -920,6 +946,7 @@ static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int3
 
     s[0] = s0, s[1] = s1, s[2] = s2, s[3] = s3;
     s[4] = s4, s[5] = s5, s[6] = s6, s[7] = s7;
+#endif
     for (int k = m; k < 8; k++)
         s[k] = 0;
 }
