@@ -1,6 +1,6 @@
 # Objective quality evaluation
 
-Scores the fast encoder and decoder against the reference float ones with PEAQ (GstPEAQ, advanced version), ViSQOL v3, SNR,
+Scores the fast encoder and decoder against the original float ones of Google's liblc3 with PEAQ (GstPEAQ, advanced version), ViSQOL v3, SNR,
 segmental SNR and log-spectral distance, with paired differences, confidence intervals and an acceptance gate. The test
 items are committed and the tools run in a docker image, so docker is the only requirement. It is not part of
 `test/run.sh` or of CI. Method, validation of the tools, corpus, how to read the output and the results:
@@ -19,12 +19,12 @@ the default config it takes about five minutes on 32 cores.
 
 * **Image:** `-i IMAGE` or `$IMAGE`, default `ghcr.io/cataphract/liblc3-esp-quality`. If it is not present it is pulled,
   and if it cannot be pulled it is built from `docker/quality-tools` (about an hour).
-* **Conditions:** the default `config.json` has four kinds: `ref` (upstream encoder and decoder, the baseline), `fast_enc`
-  (judged through the reference decoder), `fast_dec` (decoding the reference encoder's streams) and `fast` (both), each at
+* **Conditions:** the default `config.json` has four kinds: `ref` (float encoder and decoder, the baseline), `fast_enc`
+  (judged through the float decoder), `fast_dec` (decoding the float encoder's streams) and `fast` (both), each at
   six settings: 48 kHz at 120 and 100 B (10 ms), 90 and 75 B (7.5 ms), and 16 kHz at 40 B (10 ms) and 30 B (7.5 ms). The LTPF
   has no effect at 120 and 90 B and is active at the other four. `--octets` and `--frame-us` run the first setting only, with
   another stream size and frame duration. `config-full.json` has the conditions of the results in the docs.
-* **Own conditions:** copy a config and pass it. Per condition: `name`, `encode` and `decode` (0 reference, 1 fast),
+* **Own conditions:** copy a config and pass it. Per condition: `name`, `encode` and `decode` (0 float, 1 fast),
   `octets`, `frame_us` (10000 or 7500), `rate` (48000 or a lower rate of the codec), `loss` (percent of lost frames),
   `dither` (seed), `baseline` (the condition it is compared with), `cflags`, and `tree` (another
   liblc3-esp checkout, to compare two versions of the code). The full format is in the docstring of `run_eval.py`.

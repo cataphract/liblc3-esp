@@ -1,7 +1,7 @@
 # Objective quality evaluation
 
 `test/perceptual/` holds host-side scripts that compare the fast encoder (`lc3_fast_encode` 1) and the fast decoder
-(`lc3_fast_decode` 1) with the reference float paths (setting 0, bit-exact with upstream liblc3) using perceptual
+(`lc3_fast_decode` 1) with the original float code of Google's liblc3 (setting 0, "float encoder" and "float decoder" below) using perceptual
 models instead of listening. They run by hand, not as part of `sh test/run.sh` or CI; `test/run.sh` stays the fast gate
 (accuracy, SNR-type limits, bit-exactness of setting 0); this evaluation answers "does it sound the same" on real music
 and speech. How to run it, the tools and the corpus files: [test/perceptual/README.md](../test/perceptual/README.md).
@@ -21,15 +21,15 @@ the same frames for every condition), an optional input dither and the sampling 
 kHz the item is resampled to that rate and the output back to 48 kHz (soxr); it is scored against the item after the same two
 conversions, as the LC3 test suite does, so the scores judge the codec and not the lost bandwidth. The codec delay (`lc3_delay_samples`) is removed so
 that output and original are sample aligned; the alignment was checked by cross-correlation (peak at lag 0, FACT). The
-reference paths are always compiled in (`-DLC3_REFERENCE_PATHS=1`), as in `test/run.sh`.
+float paths are always compiled in (`-DLC3_REFERENCE_PATHS=1`), as in `test/run.sh`.
 
 The four useful conditions:
 
 | condition | `encode` | `decode` | judges |
 | --- | --- | --- | --- |
-| reference | 0 | 0 | the baseline: upstream encoder and decoder |
-| fast encoder | 1 | 0 | the encoder alone (its streams are decoded by the reference decoder) |
-| fast decoder | 0 | 1 | the decoder alone (it decodes the reference encoder's streams) |
+| float | 0 | 0 | the baseline: float encoder and decoder of liblc3 |
+| fast encoder | 1 | 0 | the encoder alone (its streams are decoded by the float decoder) |
+| fast decoder | 0 | 1 | the decoder alone (it decodes the float encoder's streams) |
 | both fast | 1 | 1 | what a product runs |
 
 ### Metrics
@@ -56,17 +56,17 @@ The four useful conditions:
 | mean dLSD | <= +0.1 dB |
 
 In addition `sh test/run.sh` must pass. A condition whose decoded output is identical to the baseline's on every item
-passes without the perceptual step. For a condition with lost frames, the baseline is the reference with the same
-losses (add a reference condition with the same `loss`), not the loss-free one.
+passes without the perceptual step. For a condition with lost frames, the baseline is the float code with the same
+losses (add a float condition with the same `loss`), not the loss-free one.
 
 ## 2. Validation of the tools
 
 * ViSQOL reproduces its own conformance value: guitar48_stereo against its 64 kbps AAC version gives 4.34972 against
   the 4.349722 in its test suite (FACT).
-* Ranking: the reference encoder at falling bytes per frame (10 ms, 48 kHz, 22 items) must be ordered the same way by
+* Ranking: the float encoder at falling bytes per frame (10 ms, 48 kHz, 22 items) must be ordered the same way by
   every model. It is (FACT):
 
-| reference at | ODG mean | ODG worst | MOS-LQO mean | MOS-LQO worst | SNR dB | segSNR dB | LSD dB |
+| float encoder at | ODG mean | ODG worst | MOS-LQO mean | MOS-LQO worst | SNR dB | segSNR dB | LSD dB |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 120 B (96 kbit/s) | -0.181 | -0.361 | 4.674 | 4.566 | 31.56 | 31.43 | 0.729 |
 | 100 B (80 kbit/s) | -0.411 | -0.746 | 4.632 | 4.381 | 24.96 | 27.09 | 0.969 |
@@ -77,7 +77,7 @@ losses (add a reference condition with the same `loss`), not the loss-free one.
 * Noise: the models are deterministic (same files, same score), so their noise is measured against irrelevant input
   changes: each item encoded twice with different +-1 LSB triangular dither (the `dither` seed of a condition), the two
   compared with each other (PEAQ advanced hears the dither itself on quiet items). For
-  the reference encoder at 120 B: ODG standard deviation per item 0.002 (largest difference 0.008), MOS-LQO 0.0025
+  the float encoder at 120 B: ODG standard deviation per item 0.002 (largest difference 0.008), MOS-LQO 0.0025
   (largest 0.009), SNR 0.023 dB (FACT).
 * Consequences: the item limit of -0.07 ODG is well outside the noise of PEAQ. ViSQOL is quiet but insensitive at
   this quality (96 to 80 kbit/s costs only 0.04 MOS-LQO), so it is a weak gate here and PEAQ carries the decision
@@ -115,12 +115,12 @@ SNR), so the PEAQ rows decide.
 ## 5. Results
 
 Produced by `sh test/perceptual/run.sh test/perceptual/config-full.json`: 37 conditions (the ladder of section 2, both frame
-durations, low bitrates, 16 kHz, losses, two dither seeds) on the 22 committed items, stereo, reference decoder for the encoder rows, reference encoder for the
+durations, low bitrates, 16 kHz, losses, two dither seeds) on the 22 committed items, stereo, float decoder for the encoder rows, float encoder for the
 decoder rows. ODG is the mean over the items, the worst item in brackets.
 
-Fast encoder against the reference encoder (FACT; `docs/fast-encoder.md` has the same figures):
+Fast encoder against the float encoder (FACT; `docs/fast-encoder.md` has the same figures):
 
-| rate, frame, bytes per channel | reference | fast | fast minus reference, per item | gate |
+| rate, frame, bytes per channel | float encoder | fast encoder | fast minus float, per item | gate |
 | --- | --- | --- | --- | --- |
 | 48 kHz, 10 ms, 120 B | -0.181 (-0.361) | -0.174 (-0.346, cut_and_run) | mean +0.007, worst -0.002 (castanets) | PASS |
 | 48 kHz, 7.5 ms, 90 B | -0.227 (-0.471) | -0.217 (-0.451, cut_and_run) | mean +0.010, worst +0.000 (glockenspiel) | PASS |
@@ -129,11 +129,11 @@ Fast encoder against the reference encoder (FACT; `docs/fast-encoder.md` has the
 | 16 kHz, 10 ms, 40 B | -1.465 (-2.340) | -1.466 (-2.347) | mean -0.001, worst -0.007 (organ_bach) | PASS |
 | 16 kHz, 7.5 ms, 30 B | -1.794 (-3.037) | -1.796 (-3.047) | mean -0.002, worst -0.016 (soprano) | PASS |
 
-The reference encoder's other scores at 10 ms, 120 B are in the table of section 2 (MOS-LQO 4.674, SNR 31.56 dB).
+The float encoder's other scores at 10 ms, 120 B are in the table of section 2 (MOS-LQO 4.674, SNR 31.56 dB).
 
 The LTPF is active at the last four settings only. The same encoder built with `CONFIG_LC3_ENCODER_LTPF=n` (FACT):
 
-| rate, frame, bytes per channel | with LTPF, minus reference | without LTPF, minus reference | gate without |
+| rate, frame, bytes per channel | with LTPF, minus float encoder | without LTPF, minus float encoder | gate without |
 | --- | --- | --- | --- |
 | 48 kHz, 10 ms, 100 B | mean +0.000, worst -0.005 (harpsichord) | mean +0.055, worst -0.007 (harpsichord) | PASS |
 | 48 kHz, 7.5 ms, 75 B | mean +0.001, worst -0.003 (werq) | mean +0.059, worst -0.015 (harpsichord) | PASS |
@@ -143,16 +143,16 @@ The LTPF is active at the last four settings only. The same encoder built with `
 So the gate detects a missing LTPF at 16 kHz, but not at 48 kHz, where PEAQ scores these items slightly better without it.
 The conformance tests of section 6 do fail at 48 kHz without the LTPF.
 
-Fast decoder against the reference decoder, on the reference encoder's streams, 10 ms, 120 B (FACT):
+Fast decoder against the float decoder, on the float encoder's streams, 10 ms, 120 B (FACT):
 
-| lost frames | ODG reference | ODG fast | largest item difference | MOS-LQO reference | MOS-LQO fast |
+| lost frames | ODG float | ODG fast | largest item difference | MOS-LQO float | MOS-LQO fast |
 | --- | --- | --- | --- | --- | --- |
 | 0 % | -0.181 | -0.181 | 0.001 | 4.674 | 4.674 |
 | 1 % | -0.228 | -0.228 | 0.003 | 4.666 | 4.666 |
 | 5 % | -0.295 | -0.295 | 0.001 | 4.640 | 4.640 |
 
-The fast decoder's 16-bit output is within 6 LSB of the reference decoder's (3 LSB with 5 % lost frames), 85.3 dB SNR
-on average and 74.8 dB on the worst item. The lost frames are the same pseudo-random set for the reference and the
+The fast decoder's 16-bit output is within 6 LSB of the float decoder's (3 LSB with 5 % lost frames), 85.3 dB SNR
+on average and 74.8 dB on the worst item. The lost frames are the same pseudo-random set for the float and the
 fast decoder (`codec.c`). The 16 kHz decoder scores are in `docs/fast-decoder.md`.
 
 Reading: every decoder difference is inside the noise of section 2. The fast decoder passes the
@@ -161,8 +161,8 @@ gate at both frame durations, and so does the fast encoder at all six settings.
 ## 6. Bluetooth LC3 conformance tests
 
 The LC3 conformance software of the Bluetooth SIG (V1.0.10, from the SIG's web site; its licence forbids distributing
-it, so nothing of it is here) compares an encoder, a decoder, or both with the SIG's reference on 9 items, plus
-band-limited signals and noise above 20 kHz. A test fails when an item scores over 0.06 ODG away from the reference in
+it, so nothing of it is here) compares an encoder, a decoder, or both with the SIG reference codec, `LC3.exe`, on 9 items, plus
+band-limited signals and noise above 20 kHz. A test fails when an item scores over 0.06 ODG away from the SIG reference codec in
 PEAQ advanced, in either direction. It ran with GstPEAQ and the `elc3` and `dlc3` tools of `liblc3/tools`. The tests at
 44.1 kHz were left out: these tools do not take that rate.
 

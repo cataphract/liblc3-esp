@@ -26,7 +26,7 @@ sh test/conformance/run.sh lc3_test_software.zip ENC EDC         # only names th
 sh test/conformance/run.sh -c -DLC3_ENCODER_LTPF=0 lc3_test_software.zip ENC
 ```
 
-It prints a table with the largest difference from the reference in each test, and exits with an error if a test fails
+It prints a table with the largest difference from the SIG reference codec (`LC3.exe`) in each test, and exits with an error if a test fails
 or does not complete. `-w` sets the work directory (default `~/.cache/liblc3-esp-conformance`: the unpacked software, the
 test items, and the HTML reports and logs of every run under `runs/`), `-j` the number of tests in parallel.
 

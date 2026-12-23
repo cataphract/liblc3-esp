@@ -1,13 +1,13 @@
 # Fast integer encoder
 
-The reference liblc3 encoder computes in `float`. On a chip without an FPU (ESP32-C6) each float operation is a
+The original encoder of Google's liblc3, the "float encoder" below, computes in `float`. On a chip without an FPU (ESP32-C6) each float operation is a
 library call, and 48 kHz stereo does not fit in a 10 ms frame. The default encoder (`lc3_fast_encode = 1`,
 `include/lc3_fast.h`) runs on integers from the PCM to the bitstream; `lc3_fast_encode = 0` selects the unmodified
-reference encoder, bit-exact with upstream (checked by `test/run.sh`, built only with the reference paths).
+float encoder, bit-exact with upstream (checked by `test/run.sh`, built only with the float paths).
 
 ## What it does
 
-| stage | reference | fast encoder |
+| stage | float encoder | fast encoder |
 | --- | --- | --- |
 | MDCT | float | Q31 FFT, int32 output in Q4 (value x 16) (`lc3_mdct_forward_fx_q4`, `src/mdct_fx.c`) |
 | PCM rate above the coded rate | MDCT at the PCM rate, coefficients of the coded band kept and scaled | the same in integers: the scale `sqrt(ns / ns_pcm)` as a Q31 constant (`rescale_fx` in `lc3.c`) |
@@ -35,7 +35,7 @@ Host gate (`sh test/run.sh`, gcc):
 * Integer noise level against the float one: the same on at least 99.9 % of random spectra (`test/noise_accuracy.c`).
 * Integer LTPF analysis against the float one, on frames that are not quiet: same pitch flag and same activation on at
   least 99.9 %, pitch index within 1 on at least 99.9 % (`test/ltpf_accuracy.c`).
-* Quality gate (`test/quality.c`): fast against reference encoder, both decoded by the reference decoder, 4 generated
+* Quality gate (`test/quality.c`): fast against float encoder, both decoded by the float decoder, 4 generated
   signals (music, speech, noise, sweep) x 8 configurations (10 ms: 48 kHz 120 and 100 B, 44.1 kHz PCM coded as
   48 kHz 130 and 100 B, 24 kHz 60 B, 16 kHz 40 B; 7.5 ms: 48 kHz 90 B, 16 kHz 30 B).
   Limits: SNR loss <= 2.0 dB, segmental SNR loss <= 2.5 dB (both waived above 30 dB), log-spectral distance rise
@@ -43,10 +43,10 @@ Host gate (`sh test/run.sh`, gcc):
 * `lc3_fast_encode` 0: bitstream hash over 3 rates x 5 sizes x 4 signals x 400 frames equal to upstream `96a3af0`.
 
 Corpus: 22 items of 20 s, the guitar item 16 s (14 EBU SQAM tracks with female and male speech, 6 Creative Commons
-music tracks, 2 orchestral excerpts of Holst's Mars; committed as FLAC in `test/perceptual/excerpts/`), two mono encoders per stereo item, every stream decoded by the reference decoder. PEAQ
+music tracks, 2 orchestral excerpts of Holst's Mars; committed as FLAC in `test/perceptual/excerpts/`), two mono encoders per stereo item, every stream decoded by the float decoder. PEAQ
 advanced ODG from GstPEAQ at 48 kHz. The lower rates are covered by the conformance tests (quality-eval.md, section 6).
 
-| condition | reference | fast | fast minus reference, per item |
+| condition | float encoder | fast encoder | fast minus float, per item |
 | --- | --- | --- | --- |
 | 48 kHz, 10 ms, 120 B | ODG -0.181 (worst item -0.361) | ODG -0.174 (-0.346) | ODG mean +0.007, worst -0.002 (castanets) |
 | 48 kHz, 7.5 ms, 90 B | ODG -0.227 (-0.471) | ODG -0.217 (-0.451) | ODG mean +0.010, worst +0.000 (glockenspiel) |
@@ -90,7 +90,7 @@ The LTPF analysis runs in the mono cases only: about 55k instructions of the 16 
 | conformance tests, encoder and encoder with decoder (quality-eval.md, section 6) | 30 of 30 | 8 of 30 |
 
 The 8 tests are those at 48 kHz and 96 kbit/s or more, where the streams are identical. Largest item difference from the
-reference in the others: 0.69 ODG at 8 kHz, 0.61 at 16 kHz, 0.26 at 24 kHz, 0.23 at 32 kHz, 0.13 at 48 kHz.
+SIG reference encoder (`LC3.exe`) in the others: 0.69 ODG at 8 kHz, 0.61 at 16 kHz, 0.26 at 24 kHz, 0.23 at 32 kHz, 0.13 at 48 kHz.
 
 The figures below, on the ESP32-C6, were measured on an encoder without TNS and LTPF.
 
@@ -106,5 +106,5 @@ speech and castanets), a sweep and noise; median frame of the music excerpt, wor
 | 16 kHz mono, 7.5 ms, 30 B | 82.9k cycles, 6.9 % | 7.3 % |
 
 Instruction counts per mono frame (qemu-system-riscv32, esp32c3 machine, `-icount shift=0`, C6 build of the
-encoder): 48 kHz 10 ms 185k (reference encoder 3933k), 7.5 ms 137k (3144k); 16 kHz 10 ms 80k, 7.5 ms 71k; 48 kHz PCM
+encoder): 48 kHz 10 ms 185k (float encoder 3933k), 7.5 ms 137k (3144k); 16 kHz 10 ms 80k, 7.5 ms 71k; 48 kHz PCM
 coded at 16 kHz 111k (10 ms) and 95k (7.5 ms), at 32 kHz 148k (10 ms).

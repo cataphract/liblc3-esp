@@ -1,19 +1,19 @@
 # Fast integer decoder
 
-The reference liblc3 decoder computes in `float` from the dequantized spectrum to the PCM. The ESP32-C6 has no FPU
+The original decoder of Google's liblc3, the "float decoder" below, computes in `float` from the dequantized spectrum to the PCM. The ESP32-C6 has no FPU
 (RV32IMAC; ESP-IDF builds with `-march=rv32imac_zicsr_zifencei`, and `__addsf3`, `__mulsf3` and the other soft-float
 helpers are linked to the C6 ROM through `esp32c6.rom.rvfp.ld`), so each float operation is a library call. The
 default decoder (`lc3_fast_decode = 1`, `include/lc3_fast.h`) is an integer decoder; `lc3_fast_decode = 0` selects
-the reference decoder, bit-exact with upstream (checked by `test/run.sh`, built only with the reference paths).
+the float decoder, bit-exact with upstream (checked by `test/run.sh`, built only with the float paths).
 
 ## What it does
 
 `lc3_setup_decoder()` reads `lc3_fast_decode`; each decoder keeps the choice made at its setup. The fast decoder serves
 7.5 and 10 ms frames when the PCM rate equals the coded rate (no LC3 Plus high-resolution mode); for any other
-configuration `lc3_setup_decoder()` returns NULL, in every build. The bitstream parsing, side data and PLC decisions are the reference code, so every frame
-the reference accepts is accepted (and every frame it rejects goes to concealment the same way).
+configuration `lc3_setup_decoder()` returns NULL, in every build. The bitstream parsing, side data and PLC decisions are the code of the float decoder, so every frame
+it accepts is accepted (and every frame it rejects goes to concealment the same way).
 
-| stage | reference | fast decoder |
+| stage | float decoder | fast decoder |
 | --- | --- | --- |
 | spectrum (arithmetic decoding, residual, LSB, noise fill) | float | int32 in Q4 of the quantized units: the same values, exact (`lc3_spec_decode_fx`) |
 | global gain | float `10^(g/28)` | log2 in Q19, added to the SNS gains (`lc3_spec_gain_log2_fx`) |
@@ -32,13 +32,13 @@ tables of the transform are built on the heap by the first setup of a frame dura
 encoder and never freed: run setups from one task. Decoders share no other state; `lc3_decode()` calls on different
 decoders may run concurrently.
 
-## Profile of the reference and the fast decoder
+## Profile of the float and the fast decoder
 
 Instruction counts per frame from qemu-riscv32 (user mode) running the C6 build (`riscv32-esp-elf-gcc`, IDF flags,
 -O2) with the C6 ROM soft-float mapped at its ROM addresses, so the soft-float routines are counted too. Streams
-encoded by the reference encoder, 10 ms frames, 300 frames each; mean and worst frame. Stereo counts both channels.
+encoded by the float encoder, 10 ms frames, 300 frames each; mean and worst frame. Stereo counts both channels.
 
-| stream | reference mean | reference worst | fast mean | fast worst | ratio (mean) |
+| stream | float mean | float worst | fast mean | fast worst | ratio (mean) |
 | --- | --- | --- | --- | --- | --- |
 | 16 kHz mono 40 B, speech | 393.8k | 724.1k | 50.2k | 84.2k | 7.8 |
 | 16 kHz mono 40 B, speech, 5 % lost | 385.8k | 724.1k | 48.5k | 84.2k | 8.0 |
@@ -47,7 +47,7 @@ encoded by the reference encoder, 10 ms frames, 300 frames each; mean and worst 
 | 48 kHz stereo 100 B, male speech (LTPF on) | 3119.4k | 6295.5k | 382.6k | 821.5k | 8.2 |
 | 48 kHz stereo 120 B, castanets (TNS) | 2004.8k | 3213.6k | 198.6k | 293.4k | 10.1 |
 
-The reference runs about 90 % of its instructions in soft-float (on 48 kHz music `mulsf3` and its normalisation
+The float decoder runs about 90 % of its instructions in soft-float (on 48 kHz music `mulsf3` and its normalisation
 about 34 %, `addsf3` about 25 %).
 
 Per stage, from builds with `-fno-inline` (counts per frame; called routines and soft-float charged to the stage that
@@ -81,14 +81,14 @@ counts do not compare one to one).
 | integer TNS | 15k -> 1.4k (16 kHz); 136k -> 14k (48 kHz speech) | in the PCM numbers below | none |
 | integer PLC | negligible per frame | 5 % loss gives the same SNR as no loss | none |
 
-No bit-exact change gives a large gain: the reference cost is soft-float arithmetic, and the stages that are exact
-(spectrum decoding, noise fill, PCM store) are about 9 % of the reference decoder at 16 kHz.
+No bit-exact change gives a large gain: the cost of the float decoder is soft-float arithmetic, and the stages that are exact
+(spectrum decoding, noise fill, PCM store) are about 9 % of the float decoder at 16 kHz.
 
-## Closeness to the reference decoder
+## Closeness to the float decoder
 
 Host (gcc), the same bitstreams decoded by both decoders, 22 items of 20 s, the guitar item 16 s (14 EBU SQAM tracks with the female and
 male speech items, 6 Creative Commons music tracks, 2 orchestral excerpts of Holst's Mars; committed as FLAC in
-`test/perceptual/excerpts/`), encoded by the reference encoder: 48 kHz stereo at 120 bytes per channel, and 16 kHz mono at 40 bytes. Losses are seeded per frame
+`test/perceptual/excerpts/`), encoded by the float encoder: 48 kHz stereo at 120 bytes per channel, and 16 kHz mono at 40 bytes. Losses are seeded per frame
 (1 % and 5 % of the frames).
 
 | | 48 kHz stereo 120 B | -0.181 | -0.181 | 0.001 | 4.674 | 4.674 | 0.000 |
@@ -104,13 +104,13 @@ The rows compare the two decoders. They do not rank the loss rates: PEAQ advance
 better with 5 % of the frames lost than with none.
 
 Per-optimization quality: the exact stages add no error; the others were measured together. The spectrum before the
-inverse MDCT (after TNS, SNS and shaping) is at 96.6 to 101.7 dB from the reference one, and the PCM in 24 bits at 97
+inverse MDCT (after TNS, SNS and shaping) is at 96.6 to 101.7 dB from the float one, and the PCM in 24 bits at 97
 to 100 dB, so the inverse MDCT and LTPF add little; in 16 bits the output rounding dominates.
 
 Host gate (`test/decode_accuracy.c` in `test/run.sh`): generated signals (tones, modulated noise, sweep, bursts,
 voiced harmonics), 7.5 and 10 ms, 16/24/32/48 kHz, mono and stereo, 0 and 5 % loss: SNR >= 70 dB and max deviation
-<= 16 LSB (measured 80.9 to 90.4 dB, max 7); random payloads decode with the same status as the reference and
-91.8 dB; a decoder with PCM rate other than the coded rate stays identical to the reference. `test/decode_dump.c`
+<= 16 LSB (measured 80.9 to 90.4 dB, max 7); random payloads decode with the same status as the float decoder and
+91.8 dB; a decoder with PCM rate other than the coded rate stays identical to the float decoder. `test/decode_dump.c`
 checks that `lc3_fast_decode` 0 decodes bit-exact with upstream (PCM hash, with lost frames).
 
 ## Board measurements
@@ -119,7 +119,7 @@ ESP32-C6 at 160 MHz, `test_apps/c6_decode` built with ESP-IDF 5.5.6 (only the ap
 frame timed together (`esp_timer_get_time()`, `esp_cpu_get_cycle_count()`), interrupts on. Each case ran twice per
 build with the same means (within 1 %); the table gives the second round. Lost: 13 of 300 frames (4.3 %).
 
-| case | reference mean / worst | fast, code in flash, mean / worst | fast, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, mean / worst |
+| case | float decoder, mean / worst | fast, code in flash, mean / worst | fast, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, mean / worst |
 | --- | --- | --- | --- |
 | 16 kHz mono 40 B, voiced | 4200 / 5640 us (672k cycles) | 491 / 716 us (78.4k) | 489 / 614 us (78.2k) |
 | 16 kHz mono 40 B, voiced, 13 lost | 4111 / 5629 us | 475 / 686 us | 474 / 612 us |
@@ -128,10 +128,10 @@ build with the same means (within 1 %); the table gives the second round. Lost: 
 | 48 kHz stereo 100 B, voiced (LTPF on every frame) | 40049 / 45730 us (6408k) | 5479 / 5963 us (876.5k) | 5475 / 5952 us (875.9k) |
 | 48 kHz stereo 100 B, voiced, 13 lost | 38940 / 45739 us | 5282 / 5963 us | 5278 / 5952 us |
 
-The reference decoder takes 42 % of the CPU for 16 kHz mono and does not fit 48 kHz stereo in a 10 ms frame (16 to
+The float decoder takes 42 % of the CPU for 16 kHz mono and does not fit 48 kHz stereo in a 10 ms frame (16 to
 40 ms). Fast decoder: 4.9 % for 16 kHz mono, 15 % for 48 kHz stereo music and 55 % for 48 kHz stereo with LTPF active on
-every frame (the LTPF filter is the largest stage there; see the profile above). With the reference build in the
-IRAM image (where `lc3_decode` itself is in IRAM) the reference means drop by 1 to 3 %.
+every frame (the LTPF filter is the largest stage there; see the profile above). With the float decoder built in the
+IRAM image (where `lc3_decode` itself is in IRAM) its means drop by 1 to 3 %.
 
 IRAM placement (`CONFIG_LC3_DECODER_HOT_IN_IRAM`): the means do not change; the worst frames drop by 0.1 to 0.3 ms
 (16 kHz, 48 kHz music) and not at all on the LTPF case, without radio load. The internal RAM cost and the cycle
@@ -155,7 +155,7 @@ idf.py -C test_apps/c6_decode -B test_apps/c6_decode/build-iram -D SDKCONFIG=tes
     -D SDKCONFIG_DEFAULTS="test_apps/c6_decode/sdkconfig.defaults;test_apps/c6_decode/sdkconfig.iram" flash monitor
 ```
 
-The streams come from the reference encoder (several seconds of setup at 48 kHz stereo), so that the voiced streams
+The streams come from the float encoder (several seconds of setup at 48 kHz stereo), so that the voiced streams
 carry LTPF data; built without `CONFIG_LC3_REFERENCE_PATHS`, or with `C6_STREAM_FAST=1` in the environment of the
 build, they come from the fast encoder and only the fast decoder is timed. Each line ends with a checksum of the
 decoded PCM. `idf.py flash` writes the test app's own partition table and bootloader; on a board that keeps other

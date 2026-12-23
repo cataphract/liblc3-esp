@@ -13,7 +13,7 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
   the only script that flashes a board, not in CI.
 * The benchmark limits are +2 % for CPU, RAM and code in internal RAM, +5 % for flash (docs/benchmarks.md). Update a
   baseline (`--update`) only for an increase that is wanted, and give the reason in the commit message.
-* `sh test/perceptual/run.sh`: PEAQ / ViSQOL quality gate against the reference paths (needs only docker, about five
+* `sh test/perceptual/run.sh`: PEAQ / ViSQOL quality gate against the float code of liblc3 (needs only docker, about five
   minutes; test/perceptual/README.md). Run it when the output of the fast encoder or decoder changes; not in CI.
 * `sh test/conformance/run.sh ZIP`: the LC3 conformance tests of the Bluetooth SIG (docker, and the user's own copy of the
   software). Run it when the output of the fast encoder changes: the margin is small. Not in CI. Never commit the software,

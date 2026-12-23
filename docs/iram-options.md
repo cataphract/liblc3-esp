@@ -1,6 +1,6 @@
 # IRAM options: cost and gain
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, no reference paths. RAM: static internal RAM of `liblc3.a`
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, no float paths. RAM: static internal RAM of `liblc3.a`
 (`esp_idf_size --archives`). CPU: median frame / worst steady frame over music, speech, castanets, a sweep and noise,
 % of the frame duration.
 
