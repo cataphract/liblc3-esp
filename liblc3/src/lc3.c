@@ -32,6 +32,10 @@
 #include "mdct_fx.h"
 #include "spec.h"
 #include "plc.h"
+#if LC3_XTENSA_SIMD
+#include "xt_enc_bands.h"
+#include "xt_dec.h"
+#endif
 
 
 int lc3_fast_encode = 1;
@@ -195,13 +199,16 @@ LC3_EXPORT int lc3_delay_samples(int dt_us, int sr_hz)
  * spectrum is written later; 16-bit input is read where the caller has it instead), and fast_x_scratch the spectrum
  * (Q4) from the MDCT to the quantizer; otherwise the encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
 #if LC3_STATE_COMPACT
-static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
+static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch LC3_SIMD_ALIGNED;
 #define fast_x_scratch fast_scratch.x
 #define fast_q_scratch fast_scratch.q
 _Static_assert(sizeof(fast_scratch.q) >= (60 + 480) * sizeof(int16_t), "time samples must fit in q");
 #define fast_ltpf_work ((int16_t *)fast_scratch.x)
 _Static_assert(sizeof(fast_scratch.x) >= LC3_LTPF_ANALYSE_FX_WORK * sizeof(int16_t), "LTPF analysis must fit in x");
 #else
+#if LC3_XTENSA_SIMD
+static int32_t fast_x_scratch[480] LC3_SIMD_ALIGNED;   /* the spectrum: the encoder is not aligned */
+#endif
 static int32_t fast_q_scratch[480];
 #if LC3_ENCODER_LTPF
 static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
@@ -383,6 +390,10 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
+#if LC3_XTENSA_SIMD
+    int32_t ab[LC3_MAX_NE] LC3_SIMD_ALIGNED;
+    return lc3_xt_energies((const int32_t *)x, lim, nb, Eb, ab, lim[nb] / 4);
+#else
     uint32_t t_all = 0;
 
     for (int iband = 0, i = lim[iband]; iband < nb; iband++) {
@@ -425,6 +436,7 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
     }
 
     return t_all;
+#endif
 }
 
 /* Multiplies the Q4 spectrum by the Q20 gain of each band; the coefficients above the last band (nsp > lim[nb]
@@ -449,6 +461,16 @@ static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq
     int h = LC3_CLIP(39 - bx - bg, 0, 16);
     int sx = LC3_MIN(31 - bx, 12 + h), sg = 12 + h - sx;
     bool wide = sx < 0 || sg > 31 - bg;
+
+#if LC3_XTENSA_SIMD
+    /* the product keeps one more bit, for the rounding */
+    int sx1 = LC3_MIN(31 - bx, 13 + h), sg1 = 13 + h - sx1;
+    if (sg1 <= 31 - bg) {
+        lc3_xt_gains((int32_t *)X, gq, lim, nb, sx1, sg1);
+        i = lim[nb];
+        nb = 0;
+    }
+#endif
 
     for (int ib = 0; ib < nb; ib++) {
         int32_t g = gq[ib];
@@ -585,7 +607,11 @@ static int analyze_fast(struct lc3_encoder *encoder,
     i32a_t *X = (i32a_t *)fast_x_scratch;
 #else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
+#if LC3_XTENSA_SIMD
+    i32a_t *X = (i32a_t *)fast_x_scratch;
+#else
     i32a_t *X = (i32a_t *)(encoder->x + encoder->xs_off);
+#endif
 #endif
 
     if (lc3_mdct_forward_fx_q4(dt, encoder->sr_pcm, x, stride, xd, (int32_t *)X) != 0)
@@ -1130,6 +1156,9 @@ static void store_s16_fx(
     const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
+#if LC3_XTENSA_SIMD
+    lc3_xt_store_s16(xs, ns, pcm, stride);
+#else
     /* two samples per iteration (ns is even), one range test for both */
     for (const dec_i32a *xe = xs + ns; xs < xe; xs += 2, pcm += 2 * stride) {
         int32_t s0 = (xs[0] + (1 << 9)) >> 10;
@@ -1141,6 +1170,7 @@ static void store_s16_fx(
         pcm[0] = s0;
         pcm[stride] = s1;
     }
+#endif
 }
 
 static void store_s24_fx(
@@ -1265,6 +1295,9 @@ static int shape_fx(enum lc3_dt dt, enum lc3_srate sr,
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
+#if LC3_XTENSA_SIMD
+    return lc3_xt_shape(nb, lim, x, s0, n, m, (int32_t *)y);
+#else
     int8_t p[LC3_MAX_BANDS], t[LC3_MAX_BANDS];
     uint32_t l[LC3_MAX_BANDS];
     int tmax = INT32_MIN;
@@ -1336,6 +1369,7 @@ static int shape_fx(enum lc3_dt dt, enum lc3_srate sr,
     }
 
     return e;
+#endif
 }
 
 /**

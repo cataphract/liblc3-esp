@@ -38,3 +38,8 @@ entries:
     sns:log2_fx (noflash)
     sns:enumerate (noflash)
     sns:enum_mvpq (noflash)
+    if LC3_XTENSA_SIMD = y:
+        xt_mdct (noflash)
+        xt_enc_spec (noflash)
+        xt_enc_bands (noflash)
+        xt_enc_tns_ltpf:lc3_xt_attdet_energy (noflash)

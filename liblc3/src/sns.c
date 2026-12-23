@@ -20,6 +20,10 @@
 
 #include "sns.h"
 #include "tables.h"
+#if LC3_XTENSA_SIMD
+#include "xt_enc_bands.h"
+#include "xt_dec.h"
+#endif
 
 
 /* ----------------------------------------------------------------------------
@@ -964,7 +968,7 @@ void lc3_sns_analyze_fx(
     const uint64_t *eb, bool att, struct lc3_sns_data *data, int32_t *gq)
 {
     int32_t scf[16];
-    int c[4][16];
+    int c[4][16] LC3_SIMD_ALIGNED;
 
     scale_factors_fx(dt, sr, nbytes, eb, att, scf);
 
@@ -1139,18 +1143,10 @@ static const uint32_t sns_ratio_q30[LC3_NUM_SRATE] = {
 };
 
 /**
- * Scale factors, as compute_scale_factors() (the output in Q16)
- * Per band, with s[i] = e[i-1] + 2 e[i] + e[i+1] (e[-1] = e[0], e[64] = e[63]), the smoothed and pre-emphasized
- * energy is s[i] / 4 ge[i] / 65536 and its log2 is log2(s[i]) - 18 + i g_tilt / 630 log2(10).
+ * The energies of nb bands on LC3_MAX_BANDS bands: the first ones are repeated
  */
-static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
-    const uint64_t *eb, bool att, int32_t *scf)
+static inline void expand_bands_fx(const uint64_t *eb, int nb, uint64_t *e)
 {
-    uint64_t e[LC3_MAX_BANDS+1];
-
-    /* --- Copy and padding --- */
-
-    int nb = lc3_num_bands[dt][sr];
     int n4 = nb < 32 ? 32 % nb : 0;
     int n2 = nb < 32 ? nb - n4 : LC3_MAX_BANDS - nb;
 
@@ -1162,11 +1158,35 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
         e[2*(n4+i2) + 0] = e[2*(n4+i2) + 1] = eb[i2];
 
     memcpy(e + 4*n4 + 2*n2, eb + n4 + n2, (nb - n4 - n2) * sizeof(*e));
-    e[LC3_MAX_BANDS] = e[LC3_MAX_BANDS-1];
+}
 
-    /* --- Smoothing, noise floor, pre-emphasis and logarithm --- */
+/**
+ * Scale factors, as compute_scale_factors() (the output in Q16)
+ * Per band, with s[i] = e[i-1] + 2 e[i] + e[i+1] (e[-1] = e[0], e[64] = e[63]), the smoothed and pre-emphasized
+ * energy is s[i] / 4 ge[i] / 65536 and its log2 is log2(s[i]) - 18 + i g_tilt / 630 log2(10).
+ */
+static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    const uint64_t *eb, bool att, int32_t *scf)
+{
+    uint64_t e[LC3_MAX_BANDS+1];
 
+    int nb = lc3_num_bands[dt][sr];
+
+    /* --- Copy and padding, smoothing, noise floor, pre-emphasis and logarithm --- */
+
+#if LC3_XTENSA_SIMD
+    uint64_t s[LC3_MAX_BANDS], e_sum;
+    int32_t l[LC3_MAX_BANDS] LC3_SIMD_ALIGNED;
+    if (nb < LC3_MAX_BANDS)     /* all the bands need no copy */
+        expand_bands_fx(eb, nb, e);
+    uint32_t s_hi = lc3_xt_sns_smooth(nb < LC3_MAX_BANDS ? e : eb, s);
+    int sh = s_hi ? 32 - __builtin_clz(s_hi) : 0;
+    lc3_xt_sns_levels(s, l, &(struct lc3_xt_sns_levels){ sh, sns_ratio_q30[sr], sns_tilt_q24[sr], log2_q24 }, &e_sum);
+#else
     uint64_t s[LC3_MAX_BANDS], s_max = 0;
+
+    expand_bands_fx(eb, nb, e);
+    e[LC3_MAX_BANDS] = e[LC3_MAX_BANDS-1];
 
     /* the bit length of the maximum is the one of the bitwise or */
     for (int i = 0; i < LC3_MAX_BANDS; i++) {
@@ -1184,6 +1204,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
         e_sum += (uint64_t)(uint32_t)(s[i] >> sh) * (ge >> 8);
         ge = (uint32_t)(((uint64_t)ge * sns_ratio_q30[sr]) >> 30);
     }
+#endif
 
     /* noise floor: log2(max(e_sum 1e-4 / 64, 2^-32)), log2(1e-4 / 64) = -1264040 in Q16 */
     int32_t l_floor = -32 * 65536;
@@ -1194,6 +1215,10 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     }
 
     /* l[i] = log2(max(energy, floor)): twice the e[i] of compute_scale_factors(), halved by the grouping below */
+#if LC3_XTENSA_SIMD
+    for (int i = 0; i < LC3_MAX_BANDS; i++)
+        l[i] = l[i] > l_floor ? l[i] : l_floor;
+#else
     int32_t l[LC3_MAX_BANDS];
     int32_t tilt = sns_tilt_q24[sr];
 
@@ -1201,6 +1226,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
         int32_t v = s[i] ? log2_fx(s[i]) - (18 << 16) + ((i * tilt + (1 << 7)) >> 8) : l_floor;
         l[i] = v > l_floor ? v : l_floor;
     }
+#endif
 
     /* --- Grouping & scaling --- */
 
@@ -1281,6 +1307,11 @@ static void resolve_codebooks_fx(const int32_t *scf, int *lfcb_idx, int *hfcb_id
 
 static int resolve_codebook_fx(const int32_t *scf, const int32_t (*cb)[8], bool lim)
 {
+#if LC3_XTENSA_SIMD
+    if (!lim)
+        return lc3_xt_sns_codebook(scf, cb);
+#endif
+
     uint32_t dmax = UINT32_MAX;
     int idx = 0;
 
@@ -1332,7 +1363,7 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
 
     const int32_t *lfcb = sns_lfcb_q16[lfcb_idx];
     const int32_t *hfcb = sns_hfcb_q16[hfcb_idx];
-    int32_t r[16], x[16];
+    int32_t r[16], x[16] LC3_SIMD_ALIGNED;
 
     for (int i = 0; i < 8; i++) {
         r[  i] = scf[  i] - lfcb[i];
@@ -1344,6 +1375,10 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     /* --- Magnitudes, and their 12-bit form for the pulse search ---
      * with xs < 2^12 and at most 11 pulses, corr + xs < 2^16: squares fit 32 bits */
 
+#if LC3_XTENSA_SIMD
+    int32_t xm[16] LC3_SIMD_ALIGNED, xs[16] LC3_SIMD_ALIGNED;
+    int32_t xs_sum = lc3_xt_sns_magnitudes(x, xm, xs);
+#else
     int32_t xm[16], xs[16];
     int32_t xm_max = 0;
 
@@ -1359,12 +1394,13 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
         xs[i] = sh >= 0 ? xm[i] >> sh : xm[i] << -sh;
         xs_sum += xs[i];
     }
+#endif
 
     /* --- Shape 3 candidate ---
      * Project to or below pyramid N = 16, K = 6,
      * then add unit pulses until you reach K = 6, over N = 16 */
 
-    int32_t corr = 0, energy = 0;
+    int32_t corr = 0, energy = 0, c2[4];    /* c2: the energies of the four candidates */
     int npulses = 0;
 
     /* xs[i] 5 / xs_sum as 2 xs[i] 5 times the reciprocal of 2 xs_sum rounded up: exact for xs[i] <= xs_sum, xs[i] < 2^12,
@@ -1379,6 +1415,7 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     }
 
     add_pulse_fx(xs, c[3], 16, npulses, 6, &corr, &energy);
+    c2[3] = energy;
     npulses = 6;
 
     /* --- Shape 2 candidate ---
@@ -1387,6 +1424,7 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     memcpy(c[2], c[3], sizeof(c[2]));
 
     add_pulse_fx(xs, c[2], 16, npulses, 8, &corr, &energy);
+    c2[2] = energy;
     npulses = 8;
 
     /* --- Shape 1 candidate ---
@@ -1404,6 +1442,7 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     }
 
     add_pulse_fx(xs, c[1], 10, npulses, 10, &corr, &energy);
+    c2[1] = energy;
     npulses = 10;
 
     /* --- Shape 0 candidate ---
@@ -1412,6 +1451,7 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     memcpy(c[0], c[1], sizeof(c[0]));
 
     add_pulse_fx(xs + 10, c[0] + 10, 6, 0, 1, &corr, &energy);
+    c2[0] = energy;
 
     /* --- Determine shape & gain index ---
      * mse = |x|^2 - 2 g (x . c) / |c| + g^2, in Q28 without the constant |x|^2,
@@ -1420,14 +1460,19 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     int64_t mse_min = INT64_MAX;
     *shape_idx = *gain_idx = 0;
 
+    int32_t dot[4];
+#if LC3_XTENSA_SIMD
+    lc3_xt_sns_dots(c, xm, dot);
+#else
     for (int ic = 0; ic < 4; ic++) {
-        int32_t dot = 0, c2 = 0;
-        for (int i = 0; i < 16; i++) {
-            dot += c[ic][i] * xm[i];
-            c2  += c[ic][i] * c[ic][i];
-        }
+        dot[ic] = 0;
+        for (int i = 0; i < 16; i++)
+            dot[ic] += c[ic][i] * xm[i];
+    }
+#endif
 
-        int32_t proj = (int32_t)(((int64_t)dot * rsqrt_q30[c2] + (1 << 29)) >> 30);
+    for (int ic = 0; ic < 4; ic++) {
+        int32_t proj = (int32_t)(((int64_t)dot[ic] * rsqrt_q30[c2[ic]] + (1 << 29)) >> 30);
         int64_t cmse_min = INT64_MAX;
         int cgain_idx = 0;
 
@@ -1449,11 +1494,15 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
 
     /* --- Add sign --- */
 
+#if LC3_XTENSA_SIMD
+    lc3_xt_sns_signs(c, x);
+#else
     for (int j = 0; j < 16; j++) {
         int32_t m = x[j] >> 31;
         for (int i = 0; i < 4; i++)
             c[i][j] = (c[i][j] ^ m) - m;
     }
+#endif
 }
 
 /**
@@ -1528,6 +1577,9 @@ static void band_gains_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *scf_
      * t = 20 - scf in Q19: integer part n, 6 bits of segment and 13 bits of fraction;
      * 2^t = 2^n v / 2^30 with v = 2^frac in Q30, in [2^30, 2^31] */
 
+#if LC3_XTENSA_SIMD
+    lc3_xt_sns_exp2(scf, gq, nb, exp2_q30);
+#else
     for (int ib = 0; ib < nb; ib++) {
         int32_t t = (20 << 19) - scf[ib];
         int n = t >> 19;
@@ -1544,6 +1596,7 @@ static void band_gains_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *scf_
         else
             gq[ib] = (int32_t)(((v >> (29 - n)) + 1) >> 1);
     }
+#endif
 }
 
 /**
@@ -1554,6 +1607,11 @@ static void band_gains_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *scf_
 static void add_pulse_fx(const int32_t *x, int *y, int n,
     int start, int end, int32_t *corr, int32_t *energy)
 {
+#if LC3_XTENSA_SIMD
+    int32_t ce[2] = { *corr, *energy };
+    lc3_xt_sns_pulses(x, y, n, end - start, ce);
+    *corr = ce[0], *energy = ce[1];
+#else
     for (int k = start; k < end; k++) {
         uint32_t best_c2 = (uint32_t)((*corr + x[0]) * (*corr + x[0]));
         uint32_t best_e = (uint32_t)(*energy + 2*y[0] + 1);
@@ -1571,6 +1629,7 @@ static void add_pulse_fx(const int32_t *x, int *y, int n,
         *energy += 2*y[nbest] + 1;
         y[nbest]++;
     }
+#endif
 }
 
 /**
@@ -1584,6 +1643,9 @@ static void add_pulse_fx(const int32_t *x, int *y, int n,
  */
 static void dct16_fx(const int32_t *x, int32_t *y, bool inv)
 {
+#if LC3_XTENSA_SIMD
+    (inv ? lc3_xt_idct16 : lc3_xt_dct16)(x, y, dct16_q32);
+#else
     int32_t a[16];
 
     if (!inv) {
@@ -1644,6 +1706,7 @@ static void dct16_fx(const int32_t *x, int32_t *y, bool inv)
         for (int i = 0; i < 16; i++)
             y[i] = (a[i] + (1 << 5)) >> 6;
     }
+#endif
 }
 
 /**
@@ -1741,6 +1804,9 @@ void lc3_sns_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
     /* --- Gains: t = scf + g_log2 in Q19, integer part n,
      *     6 bits of segment and 13 bits of fraction --- */
 
+#if LC3_XTENSA_SIMD
+    lc3_xt_sns_gains(scf, nb, g_log2, exp2_q30, n, m);
+#else
     for (int ib = 0; ib < nb; ib++) {
         int32_t t = scf[ib] + g_log2;
         int k = (t >> 13) & 63;
@@ -1750,4 +1816,5 @@ void lc3_sns_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr,
         n[ib] = (int8_t)LC3_CLIP(t >> 19, -128, 127);
         m[ib] = (int32_t)((v + 1) >> 1);
     }
+#endif
 }

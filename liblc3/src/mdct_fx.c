@@ -28,6 +28,8 @@ typedef struct { i32a re, im; } cx_t;
 /* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
 static inline int32_t mulh(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 32); }
 
+static inline int32_t shl(int32_t v, int sh) { return (int32_t)((uint32_t)v << sh); }
+
 /* (a * wa + b * wb) / 2^31 for Q31 wa, wb */
 static inline int32_t mac2_q31(int32_t a, int32_t wa, int32_t b, int32_t wb)
 {
@@ -54,6 +56,9 @@ struct fx_tab {
     int32_t *bf4[3];              /* radix-4 pairs of bf2 stages (a > 1): [a * 3 complex] t, t^2, t^3 Q31; all stages
                                    * share the table of the last one */
     int32_t *iwin;                /* ns + nd, Q30: window of the inverse transform (built by lc3_mdct_fx_ready()) */
+#if LC3_XTENSA_SIMD
+    uint16_t *loc;                /* data order of the FFT of xt_mdct.S; NULL: the C code runs, and `win` has its order */
+#endif
 };
 
 static struct fx_tab *tabs[LC3_NUM_DT][LC3_NUM_SRATE];
@@ -63,6 +68,10 @@ static int32_t q31(double v)
     double r = nearbyint(v * 2147483648.0);
     return (int32_t)(r > 2147483647.0 ? 2147483647.0 : r < -2147483647.0 ? -2147483647.0 : r);
 }
+
+#if LC3_XTENSA_SIMD
+#include "xt_mdct_fx.h"
+#endif
 
 static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
 {
@@ -151,6 +160,11 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
             o[4] = q31(cr); o[5] = q31(ci);
         }
     }
+
+#if LC3_XTENSA_SIMD
+    if (!xt_loc(t))
+        goto fail;
+#endif
 
     tabs[dt][sr] = t;
     return t;
@@ -370,8 +384,6 @@ static int mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int
     return sh > 0 ? sh : 0;
 }
 
-static inline int32_t shl(int32_t v, int sh) { return (int32_t)((uint32_t)v << sh); }
-
 /* x carries FX_G + 1 more fractional bits (from mdct_window): shifted left by sh, times a Q31 factor, high word */
 static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, int sh, cx_t *y)
 {
@@ -435,10 +447,20 @@ int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
         t = tabs[dt][sr];
     }
 
-    cx_t buffer[LC3_MAX_NS / 2];
+    cx_t buffer[LC3_MAX_NS / 2] LC3_SIMD_ALIGNED;
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
 
+#if LC3_XTENSA_SIMD
+    if (t->loc) {
+        int32_t *b = (int32_t *)buffer;
+        int sh = mdct_window_xt(t, x, stride, d, b);
+        mdct_pre_fft_xt(t, b, sh);
+        fft_xt(t, b, y);
+        lc3_xt_mdct_post_fft(y, t->rot, t->n4, sh);
+        return 0;
+    }
+#endif
     int sh = mdct_window(t, x, stride, d, (int32_t *)buffer);
     mdct_pre_fft(t, (int32_t *)buffer, sh, buffer);
     cx_t *r = fft(t, buffer, ns/2, buffer, z);
@@ -462,6 +484,13 @@ int lc3_mdct_fx_forward_ready(enum lc3_dt dt, enum lc3_srate sr)
         long r = lrintf(win[i] * 16384.0f);
         iwin[i] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
     }
+#if LC3_XTENSA_SIMD
+    if (t->loc) {
+        bool ok = xt_win(t, iwin);
+        free(iwin);
+        return ok ? 0 : -1;
+    }
+#endif
     t->win = iwin;
     return 0;
 }
@@ -591,9 +620,21 @@ void lc3_mdct_inverse_fx(enum lc3_dt dt, enum lc3_srate sr,
 {
     const struct fx_tab *t = tabs[dt][sr];
 
-    cx_t buffer[LC3_MAX_NS / 2];
+    cx_t buffer[LC3_MAX_NS / 2] LC3_SIMD_ALIGNED;
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
+
+#if LC3_XTENSA_SIMD
+    int s = -(e + 12);
+    if (t->loc && s > 0) {
+        int32_t *b = (int32_t *)buffer;
+        lc3_xt_imdct_pre_fft(x, t->rot, t->n4, b);
+        fft_xt(t, b, y);
+        lc3_xt_imdct_post_fft(y, t->rot, t->n4, b);
+        lc3_xt_imdct_window(b, t->iwin, s > 31 ? 31 : s, d, y, t->n4, t->nd);
+        return;
+    }
+#endif
 
     imdct_pre_fft(t, x, z);
     z = fft(t, z, ns/2, z, buffer);

@@ -71,4 +71,15 @@ menu "LC3 codec (liblc3-esp)"
             frame time without radio load) for about 13 kB of internal RAM, so it is off by default; turn it on
             when internal RAM is plentiful. See README.md.
 
+    config LC3_XTENSA_SIMD
+        bool "Xtensa vector instructions"
+        depends on IDF_TARGET_ARCH_XTENSA && SOC_SIMD_INSTRUCTION_SUPPORTED && (LC3_ENCODER || LC3_DECODER)
+        default n
+        help
+            Runs the fast encoder and decoder on assembly kernels for Xtensa chips that have Espressif's 128-bit vector
+            instructions (ee.*), as the ESP32-S3. The output is bit for bit that of the C code. On the ESP32-S3, at 48 kHz
+            stereo, the encoder needs about 54 % fewer cycles and the decoder about 33 % fewer, for 7.6 kB more IRAM (with
+            LC3_ENCODER_HOT_IN_IRAM) and 8.4 kB more flash. The vector registers are saved per task, as those of the FPU:
+            do not call the codec from an interrupt handler. See docs/xtensa-simd.md.
+
 endmenu
