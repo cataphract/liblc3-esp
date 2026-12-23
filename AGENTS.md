@@ -5,8 +5,8 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
 ## Commands
 
 * `sh test/run.sh`: host gate (gcc, git). Must pass before every commit.
-* `sh test_apps/build.sh`: esp32c6 and esp32h2 builds, IRAM and memory size check, needs ESP-IDF 5.5.6 in the environment
-  (`. $IDF_PATH/export.sh`). Must pass before every commit. Never flash from here.
+* `sh test_apps/build.sh`: esp32c6 and esp32h2 builds, IRAM and memory size check, needs ESP-IDF 5.5.6 or 6.1.1 in the
+  environment (`. $IDF_PATH/export.sh`); CI runs it with both, each with its own size baseline. Must pass before every commit. Never flash from here.
 * `sh test/qemu/run.sh`: instructions per frame, codec state, heap (tables, peak, stable use) and stack in qemu-riscv32, against
   `test/qemu/baseline.json`; in CI. Needs the ESP-IDF environment and `sh test/qemu/build_qemu.sh` once.
 * `python test_apps/bench_board.py PORT BUILD_DIR`: cycles, heap and stack on an ESP32-H2, against `test_apps/bench_board_h2.json`;
@@ -37,4 +37,4 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
 * Every FreeRTOS task is created with `xTaskCreatePinnedToCore`.
 * Report measured numbers (host gate output, `idf.py size-components`, board timings with the command used), never
   estimates. State what was verified on air and what was not.
-* Toolchain pin: ESP-IDF 5.5.6.
+* Toolchain pin: ESP-IDF 5.5.6; the builds must also pass with 6.1.1.
