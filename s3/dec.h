@@ -35,11 +35,6 @@ void lc3_s3_sns_gains(const int32_t *scf, int nb, int32_t g_log2,
     const uint32_t *exp2_q30, int8_t *n, int32_t *m);
 
 /**
- * dct16_fx(x, y, true) of sns.c, t: its table dct16_q32
- */
-void lc3_s3_idct16(const int32_t *x, int32_t *y, const int32_t *t);
-
-/**
  * TNS synthesis filter, as the loop over the coefficients of lc3_tns_synthesize_fx() of tns.c
  * x, n            Coefficients, n > 0
  * s, rc, m        State, reflection coefficients and order (1 to 8); s[-1] is read

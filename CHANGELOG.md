@@ -3,6 +3,11 @@
 The version is the component's own, by [semantic versioning](https://semver.org); it does not follow the version of
 liblc3. Each entry names the liblc3 release it is based on.
 
+## Unreleased
+
+* ESP32-S3: `CONFIG_LC3_S3_VECTOR` (default n) runs the fast encoder and decoder on kernels written for that chip, with
+  the same output.
+
 ## 2.0.0
 
 Based on liblc3 v1.1.3.

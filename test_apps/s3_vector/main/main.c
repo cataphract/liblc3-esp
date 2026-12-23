@@ -4,7 +4,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-#define PARTS(X) X(tns_ltpf) X(mdct) X(spec) X(dec)
+#define PARTS(X) X(tns_ltpf) X(mdct) X(spec) X(dec) X(codec)
 #define DECLARE(p) int test_##p(void) __attribute__((weak));
 PARTS(DECLARE)
 

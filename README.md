@@ -2,7 +2,8 @@
 
 [liblc3](https://github.com/google/liblc3) (LC3 / LC3 Plus codec, Apache-2.0)
 as an ESP-IDF component, with a fast integer encoder and decoder for chips
-without an FPU. Verified on the ESP32-C6 and ESP32-H2; other chips are untested. The
+without an FPU, and faster code for the ESP32-S3 as an option
+([docs/s3-vector.md](docs/s3-vector.md)). Verified on the ESP32-C6, ESP32-H2 and ESP32-S3; other chips are untested. The
 upstream tree is under `liblc3/` (base v1.1.3, `96a3af0`); our changes are
 listed in [NOTICE](NOTICE).
 
