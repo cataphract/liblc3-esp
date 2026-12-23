@@ -134,7 +134,9 @@ def resample_item(job):
 
 def resample(src, src_rate, dst, dst_rate):
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "s16le", "-ar", str(src_rate), "-ac", "2", "-i", src,
-                    "-af", f"aresample={dst_rate}:resampler=soxr:precision=28", "-f", "s16le", dst], check=True)
+                    # soxr itself dithers 16-bit output, differently in each run: round its 32-bit output instead
+                    "-af", f"aresample={dst_rate}:resampler=soxr:precision=28:osf=s32,aresample=osf=s16",
+                    "-f", "s16le", dst], check=True)
 
 
 def build_codec(tree, cflags, work):

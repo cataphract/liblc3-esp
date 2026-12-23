@@ -94,9 +94,9 @@ male speech items, 6 Creative Commons music tracks, 2 orchestral excerpts of Hol
 | | 48 kHz stereo 120 B | -0.181 | -0.181 | 0.001 | 4.674 | 4.674 | 0.000 |
 | 48 kHz, 1 % lost | -0.228 | -0.228 | 0.003 | 4.666 | 4.666 | 0.000 |
 | 48 kHz, 5 % lost | -0.295 | -0.295 | 0.001 | 4.640 | 4.640 | 0.001 |
-| 16 kHz, 40 B | -1.573 | -1.572 | 0.015 | 4.635 | 4.635 | 0.000 |
-| 16 kHz, 1 % lost | -1.933 | -1.932 | 0.006 | 4.627 | 4.627 | 0.000 |
-| 16 kHz, 5 % lost | -2.051 | -2.050 | 0.023 | 4.598 | 4.598 | 0.001 |
+| 16 kHz, 40 B | -1.465 | -1.465 | 0.003 | 4.636 | 4.636 | 0.000 |
+| 16 kHz, 1 % lost | -1.813 | -1.813 | 0.004 | 4.627 | 4.627 | 0.000 |
+| 16 kHz, 5 % lost | -1.934 | -1.935 | 0.010 | 4.599 | 4.599 | 0.000 |
 
 All rows are those of `sh test/perceptual/run.sh test/perceptual/config-full.json`; the 16 kHz items are stereo, coded as
 two mono channels. The lost frames are the pseudo-random set of `test/perceptual/codec.c`, the same for both decoders.
