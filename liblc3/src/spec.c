@@ -21,8 +21,9 @@
 #include "bits.h"
 #include "tables.h"
 #include "tables_fx.h"
-#if LC3_S3_VECTOR
-#include "dec.h"
+#if LC3_XTENSA_SIMD
+#include "xt_enc_spec.h"
+#include "xt_dec.h"
 #endif
 
 
@@ -976,9 +977,6 @@ int lc3_spec_decode(lc3_bits_t *bits,
  * -------------------------------------------------------------------------- */
 
 #include <math.h>
-#if LC3_S3_VECTOR
-#include "../../s3/enc_spec.h"
-#endif
 
 /* Gain tables, for g = FX_G_MIN .. FX_G_MAX. The gain index of the frame is g_idx = g + g_off with g_off from
  * resolve_gain_offset() in [110, 245] (up to 181 at 96 kHz) and g_idx in [0, 255], so g stays in [-245, 145]; the
@@ -1153,9 +1151,8 @@ static inline int32_t fx_abs(int32_t v) { return v < 0 ? -v : v; }
 /* high 32 bits of an unsigned 32 x 32 product (one mulhu on RV32IM) */
 static inline uint32_t fx_mulhu(uint32_t a, uint32_t b) { return (uint32_t)(((uint64_t)a * b) >> 32); }
 
-#if !LC3_S3_VECTOR
 /* 10 * log10(v / 256) in Q16 (v = sum of squares of Q4 values = 256 * the float sum); 0 gives -100 dB */
-static int32_t fx_db32_q16(uint32_t v)
+static inline int32_t fx_db32_q16(uint32_t v)
 {
     if (!v)
         return -100 * 65536;
@@ -1167,7 +1164,6 @@ static int32_t fx_db32_q16(uint32_t v)
 
     return l * 197284 + (int32_t)fx_mulhu((uint32_t)lm << 16, 197284) - 1578276;
 }
-#endif
 
 /**
  * Global gain estimation, integer (see estimate_gain), of the spectrum x in Q(4+h)
@@ -1177,9 +1173,9 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
 {
     (void)nbytes;
     int n4 = lc3_ne(dt, sr) / 4;
-#if LC3_S3_VECTOR
-    int32_t e[LC3_MAX_NE / 4 + 4] __attribute__((aligned(16))), e_sum;
-    uint32_t x_max = lc3_s3_block_levels((int32_t *)x, 4 * n4, h, e, &e_sum);
+#if LC3_XTENSA_SIMD
+    int32_t e[LC3_MAX_NE / 4 + 4] LC3_SIMD_ALIGNED, e_sum;
+    uint32_t x_max = lc3_xt_block_levels((int32_t *)x, 4 * n4, h, e, &e_sum);
 #else
     int32_t e[LC3_MAX_NE / 4], e_sum = 0;
     uint32_t x_max = 0;
@@ -1224,9 +1220,9 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
             g = LC3_CLIP(g, g_lo + 1, g_int - 1);
 
         int gn = g * k_20_28;
-#if LC3_S3_VECTOR
-        struct lc3_s3_level_sum sum = { .j = j0 };
-        int v = lc3_s3_level_sum(e, &sum, gn), slope = sum.slope * k_20_28, j1 = sum.j;
+#if LC3_XTENSA_SIMD
+        struct lc3_xt_level_sum sum = { .j = j0 };
+        int v = lc3_xt_level_sum(e, &sum, gn), slope = sum.slope * k_20_28, j1 = sum.j;
 #else
         const int k_2u7 = 2.7f * 0x1p16f + 0.5f;
         int j, v = 0, slope = 0;
@@ -1270,7 +1266,24 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
     return g_int;
 }
 
-#if !LC3_S3_VECTOR
+#if LC3_XTENSA_SIMD
+static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int g_int,
+    const int32_t *x, int h, int32_t *q, int *n, int nbits_budget, bool *p_lsb_mode)
+{
+    bool lsb_mode, high_rate = resolve_modes(sr, nbytes, &lsb_mode);
+
+    return lc3_xt_quantize_nbits(x, q, lc3_ne(dt, sr), fx_gm[g_int - FX_G_MIN], fx_gs[g_int - FX_G_MIN] + h,
+        high_rate, lsb_mode, nbits_budget, n, p_lsb_mode);
+}
+
+static void put_quantized_fx(lc3_bits_t *bits,
+    enum lc3_dt dt, enum lc3_srate sr, int nbytes,
+    const int32_t *x, int nq, bool lsb_mode)
+{
+    lc3_xt_put_quantized(bits, x, lc3_ne(dt, sr), nq, resolve_modes(sr, nbytes, NULL), lsb_mode);
+}
+
+#else
 /* one coefficient of quantize_nbits_fx(): returns the magnitude (Q4) and stores the signed value */
 __attribute__((always_inline))
 static inline uint32_t quantize1_fx(int32_t xi, uint32_t gm, int gs, bool wide, uint32_t hi_max, int32_t *q)
@@ -1399,18 +1412,7 @@ static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int 
 
     return (nbits_sig + nbits_lsb * 2048 + 2047) / 2048;
 }
-#else
-static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int g_int,
-    const int32_t *x, int h, int32_t *q, int *n, int nbits_budget, bool *p_lsb_mode)
-{
-    bool lsb_mode, high_rate = resolve_modes(sr, nbytes, &lsb_mode);
 
-    return lc3_s3_quantize_nbits(x, q, lc3_ne(dt, sr), fx_gm[g_int - FX_G_MIN], fx_gs[g_int - FX_G_MIN] + h,
-        high_rate, lsb_mode, nbits_budget, n, p_lsb_mode);
-}
-#endif
-
-#if !LC3_S3_VECTOR
 static void put_quantized_fx(lc3_bits_t *bits,
     enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     const int32_t *x, int nq, bool lsb_mode)
@@ -1525,6 +1527,36 @@ static void put_lsb_fx(lc3_bits_t *bits, int nbits, const int32_t *x, int n)
 }
 
 /**
+ * Sum of the magnitudes of x at the centres, from first to bw_stop - 1, of 2 w + 1 values below 10 in q (from end on, all
+ * count as such). Returns the count of the centres
+ */
+static int sum_noise_fx(const int32_t *x, const int32_t *q, int first, int w, int end, int bw_stop, uint64_t *sum)
+{
+    uint64_t s = 0;
+    int i, ns = 0, z = 0;
+
+    for (i = first - w; i < end; i++) {
+        if ((uint32_t)(q[i] + 9) > 18)
+            z = 0;
+        else if (++z > 2*w)
+            s += (uint32_t)fx_abs(x[i - w]), ns++;
+    }
+
+    /* the coefficients i = i .. bw_stop + w - 1 count as zero: from the one that makes z > 2 w, each adds x[i - w] */
+    i += LC3_MAX(2*w - z, 0);
+
+    if (i < bw_stop + w) {
+        ns += bw_stop + w - i;
+
+        for (i -= w; i < bw_stop; i++)
+            s += (uint32_t)fx_abs(x[i]);
+    }
+
+    *sum = s;
+    return ns;
+}
+
+/**
  * Noise level estimation, integer (see estimate_noise)
  *
  * q holds the quantized values in Q4, cut to that precision: enough to find the zero runs (below 10 in magnitude), not
@@ -1539,33 +1571,15 @@ static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
     int bw_stop = lc3_ne(dt, (enum lc3_srate)LC3_MIN(bw, LC3_BANDWIDTH_FB));
     int w = 1 + (dt >= LC3_DT_7M5) + (dt>= LC3_DT_10M);
 
-    uint64_t sum = 0;
-    int i, ns = 0, z = 0, end = LC3_MIN(n, bw_stop);
+    int first = 6 * (1 + dt), end = LC3_MIN(n, bw_stop);
+    uint64_t sum;
 
-#if LC3_S3_VECTOR
-    ns = lc3_s3_noise(x, fx_gm[g_int - FX_G_MIN], fx_gs[g_int - FX_G_MIN] + h, 6 * (1 + dt), w, end, bw_stop, &sum);
-    if (ns < 0) {   /* a very large spectrum */
-        ns = 0;
-        sum = 0;
-#endif
-    for (i = 6 * (1 + dt) - w; i < end; i++) {
-        if ((uint32_t)(q[i] + 9) > 18)
-            z = 0;
-        else if (++z > 2*w)
-            sum += (uint32_t)fx_abs(x[i - w]), ns++;
-    }
-
-    /* the coefficients i = i .. bw_stop + w - 1 count as zero: from the one that makes z > 2 w, each adds x[i - w] */
-    i += LC3_MAX(2*w - z, 0);
-
-    if (i < bw_stop + w) {
-        ns += bw_stop + w - i;
-
-        for (i -= w; i < bw_stop; i++)
-            sum += (uint32_t)fx_abs(x[i]);
-    }
-#if LC3_S3_VECTOR
-    }
+#if LC3_XTENSA_SIMD
+    int ns = lc3_xt_noise(x, fx_gm[g_int - FX_G_MIN], fx_gs[g_int - FX_G_MIN] + h, first, w, end, bw_stop, &sum);
+    if (ns < 0)     /* a very large spectrum */
+        ns = sum_noise_fx(x, q, first, w, end, bw_stop, &sum);
+#else
+    int ns = sum_noise_fx(x, q, first, w, end, bw_stop, &sum);
 #endif
 
     /* v = 16 * sum_float in Q8 and nf = 8 - (int)(v / ns + 0.5), 0 from v = 7.5 ns on. The sum is cut to its 32
@@ -1639,11 +1653,7 @@ void lc3_spec_encode_fx(lc3_bits_t *bits,
 
     put_noise_factor(bits, side->nf);
 
-#if LC3_S3_VECTOR
-    lc3_s3_put_quantized(bits, q, lc3_ne(dt, sr), nq, resolve_modes(sr, nbytes, NULL), lsb_mode);
-#else
     put_quantized_fx(bits, dt, sr, nbytes, q, nq, lsb_mode);
-#endif
 
     int nbits_left = lc3_get_bits_left(bits);
 
@@ -1820,8 +1830,8 @@ static int get_quantized_dfx(lc3_bits_t *bits,
     bool high_rate = resolve_modes(sr, nbytes, NULL);
     int ne = lc3_ne(dt, sr);
 
-#if LC3_S3_VECTOR
-    int ret = lc3_s3_get_quantized(bits, high_rate, nq, ne, lsb_mode, x, nf_seed);
+#if LC3_XTENSA_SIMD
+    int ret = lc3_xt_get_quantized(bits, high_rate, nq, ne, lsb_mode, x, nf_seed);
     if (ret <= 0)
         return ret;
 #endif
@@ -1960,10 +1970,9 @@ static void fill_noise_dfx(enum lc3_dt dt, enum lc3_bandwidth bw,
     int w = 1 + (dt >= LC3_DT_7M5) + (dt>= LC3_DT_10M);
 
     int32_t s = 8 - nf;
-#if LC3_S3_VECTOR
-    lc3_s3_fill_noise(x, 6 * (1 + dt) - w, LC3_MIN(nq, bw_stop), bw_stop, w, s, nf_seed);
-    return;
-#endif
+#if LC3_XTENSA_SIMD
+    lc3_xt_fill_noise(x, 6 * (1 + dt) - w, LC3_MIN(nq, bw_stop), bw_stop, w, s, nf_seed);
+#else
     int i, z = 0;
 
     for (i = 6 * (1 + dt) - w; i < LC3_MIN(nq, bw_stop); i++) {
@@ -1982,4 +1991,5 @@ static void fill_noise_dfx(enum lc3_dt dt, enum lc3_bandwidth bw,
         nf_seed = (13849 + nf_seed*31821) & 0xffff;
         x[i - w] = nf_seed & 0x8000 ? -s : s;
     }
+#endif
 }

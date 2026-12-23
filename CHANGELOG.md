@@ -5,8 +5,8 @@ liblc3. Each entry names the liblc3 release it is based on.
 
 ## Unreleased
 
-* ESP32-S3: `CONFIG_LC3_S3_VECTOR` (default n) runs the fast encoder and decoder on kernels written for that chip, with
-  the same output.
+* `CONFIG_LC3_XTENSA_SIMD` (default n) runs the fast encoder and decoder on assembly kernels for Xtensa chips with
+  Espressif's vector instructions (ESP32-S3), with the same output.
 
 ## 2.0.0
 

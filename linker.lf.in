@@ -24,7 +24,6 @@ entries:
     mdct_fx:lc3_mdct_forward_fx_q4 (noflash)
     mdct_fx:mdct_pre_fft (noflash)
     mdct_fx:mdct_window (noflash)
-    mdct_s3 (noflash)
     attdet (noflash)
     tables_fx (noflash_data)
     tables:lc3_spectrum_bits (noflash_data)
@@ -39,5 +38,8 @@ entries:
     sns:log2_fx (noflash)
     sns:enumerate (noflash)
     sns:enum_mvpq (noflash)
-    if LC3_S3_VECTOR = y:
-        tns_ltpf:lc3_s3_attdet_energy (noflash)
+    if LC3_XTENSA_SIMD = y:
+        xt_mdct (noflash)
+        xt_enc_spec (noflash)
+        xt_enc_bands (noflash)
+        xt_enc_tns_ltpf:lc3_xt_attdet_energy (noflash)

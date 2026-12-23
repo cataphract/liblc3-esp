@@ -19,7 +19,7 @@
   "ram": 10205,
   "flash": 96853
  },
- "s3_vector": {
+ "xtensa_simd": {
   "iram": 25968,
   "ram": 10217,
   "flash": 100973

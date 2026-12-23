@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: LC3_SIMD_ALIGNED */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -53,6 +54,17 @@
 #define LC3_IF_PLUS_HR(a, b) (a)
 #else
 #define LC3_IF_PLUS_HR(a, b) (b)
+#endif
+
+
+/**
+ * Alignment of the buffers that the vector kernels access (none without them)
+ */
+
+#if LC3_XTENSA_SIMD
+#define LC3_SIMD_ALIGNED __attribute__((aligned(16)))
+#else
+#define LC3_SIMD_ALIGNED
 #endif
 
 

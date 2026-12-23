@@ -17,9 +17,9 @@ Modified upstream files, all under liblc3/:
   src/sns.c, src/sns.h    integer SNS analysis; integer SNS synthesis
   src/tns.c, src/tns.h    integer TNS synthesis and analysis
   src/ltpf.c, src/ltpf.h  integer LTPF synthesis with Q31 filter tables; integer LTPF analysis
-  src/tns.c, src/ltpf.c, src/ltpf.h, src/attdet.c  calls of the ESP32-S3 vector code (s3/tns_ltpf.S)
   src/plc.c, src/plc.h    integer PLC synthesis
   src/attdet.c, src/attdet.h  attack detector of the fast encoder
+  src/common.h            alignment macro of the vector kernels
   src/bits.h              arithmetic coder on local state and compact tables
   src/tables.c, src/tables.h  const arrays of pointers to the MDCT and band limit tables
 
@@ -28,7 +28,8 @@ Added files, Copyright 2026 cataphract, Apache-2.0:
   liblc3/src/tables_fx.c, liblc3/src/tables_fx.h   compact arithmetic-coder tables
   CMakeLists.txt, Kconfig, idf_component.yml, linker.lf.in, linker_tns.lf.in, linker_ltpf.lf.in, linker_dec.lf.in,
   include/lc3_fast.h, test/, test_apps/, docs/
-  s3/   kernels for the ESP32-S3 (CONFIG_LC3_S3_VECTOR)
+  xtensa/   kernels for Xtensa vector instructions (CONFIG_LC3_XTENSA_SIMD), called from src/lc3.c, sns.c, spec.c, tns.c,
+            ltpf.c, attdet.c and mdct_fx.c
 
 Audio excerpts in test/perceptual/excerpts/ and test/bench_data/ (test material only, not part of the library; not covered by the
 Apache-2.0 licence of the code).

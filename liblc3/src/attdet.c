@@ -1,4 +1,4 @@
-/* Modified by cataphract, 2026: lc3_attdet_run_fx() added at the end, with ESP32-S3 vector code (LC3_S3_VECTOR) */
+/* Modified by cataphract, 2026: lc3_attdet_run_fx() added at the end, with Xtensa vector code (LC3_XTENSA_SIMD) */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -18,8 +18,8 @@
  ******************************************************************************/
 
 #include "attdet.h"
-#if LC3_S3_VECTOR
-#include "tns_ltpf.h"
+#if LC3_XTENSA_SIMD
+#include "xt_enc_tns_ltpf.h"
 #endif
 
 
@@ -146,9 +146,9 @@ bool lc3_attdet_run_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     int n = b48 ? 3 : 2;
     int xn2 = average_fx(n, h + 6 - 2*n, 1), xn1 = average_fx(n, h + 6 - n, 1);
 
-#if LC3_S3_VECTOR
+#if LC3_XTENSA_SIMD
     /* all the averages, those of the frame from xn[8] on */
-    int16_t xn[8 + 4*40] LC3_S3_ALIGNED;
+    int16_t xn[8 + 4*40] LC3_SIMD_ALIGNED;
     xn[6] = xn2, xn[7] = xn1;
     if (n == 3 && stride == 2)
         for (int j = 0; j < nblk*40; j++, x += 6)
@@ -162,8 +162,8 @@ bool lc3_attdet_run_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 #endif
 
     for (int i = 0; i < nblk; i++) {
-#if LC3_S3_VECTOR
-        int32_t e = s3_attdet_block_energy(xn + 8 + 40*i);
+#if LC3_XTENSA_SIMD
+        int32_t e = xt_attdet_block_energy(xn + 8 + 40*i);
 #else
         int32_t e = block_energy_fx(n, &x, stride, &xn1, &xn2);
 #endif

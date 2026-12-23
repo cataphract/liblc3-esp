@@ -7,7 +7,7 @@
 # Then builds test_apps/h2_bench for the ESP32-H2 (default and with all per-frame code in internal RAM) and fails if the
 # library's code in internal RAM or static RAM is more than 2 %, or its flash more than 5 %, above
 # sizes_baseline_idf<version>.json, in these builds, in c6_encode (default and without CONFIG_LC3_ENCODER_LTPF) or in
-# test_apps/s3_vector, which it builds for the ESP32-S3 with CONFIG_LC3_S3_VECTOR. "--update" writes the measured sizes to
+# test_apps/xtensa_simd, which it builds for the ESP32-S3 with CONFIG_LC3_XTENSA_SIMD. "--update" writes the measured sizes to
 # that file. Needs an ESP-IDF 5.5.6 or 6.1.1 environment (export.sh sourced), the versions that have a baseline. Run from
 # anywhere:  sh test_apps/build.sh
 set -e
@@ -77,24 +77,24 @@ for sym in lc3_ltpf_analyse_fx correlate_fx detect_pitch_fx; do
     fi
 done
 [ $fail -eq 0 ] || exit 1
-SAPP="$HERE/s3_vector"
-SBUILD="${BUILD_DIR:+$BUILD_DIR/s3_vector}"
+SAPP="$HERE/xtensa_simd"
+SBUILD="${BUILD_DIR:+$BUILD_DIR/xtensa_simd}"
 SBUILD="${SBUILD:-$SAPP/build}"
 rm -f "$SBUILD/sdkconfig"
 idf.py -C "$SAPP" -B "$SBUILD" -D SDKCONFIG="$SBUILD/sdkconfig" set-target esp32s3
 idf.py -C "$SAPP" -B "$SBUILD" -D SDKCONFIG="$SBUILD/sdkconfig" build
-for sym in lc3_s3_fft5 lc3_s3_quantize_nbits lc3_s3_correlate lc3_s3_dct16; do
-    iram=$(xtensa-esp32s3-elf-nm "$SBUILD/s3_vector.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^403[7-9a-f]/ {print $1; exit}')
+for sym in lc3_xt_fft5 lc3_xt_quantize_nbits lc3_xt_correlate lc3_xt_dct16; do
+    iram=$(xtensa-esp32s3-elf-nm "$SBUILD/xtensa_simd.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^403[7-9a-f]/ {print $1; exit}')
     if [ -n "$iram" ]; then
-        echo "S3 placement ok: $sym in IRAM at $iram"
+        echo "Xtensa placement ok: $sym in IRAM at $iram"
     else
-        echo "S3 PLACEMENT WRONG: $sym not in IRAM"; fail=1
+        echo "XTENSA PLACEMENT WRONG: $sym not in IRAM"; fail=1
     fi
 done
 [ $fail -eq 0 ] || exit 1
 python "$HERE/sizes.py" c6_encode="$BUILD/c6_encode.map" \
     c6_encode_noltpf="$NBUILD/c6_encode.map" h2_bench="$HBUILD/h2_bench.map" \
     h2_bench_iram="$HBUILD-iram/h2_bench.map" \
-    s3_vector="$SBUILD/s3_vector.map" > "$BUILD/sizes.json"
+    xtensa_simd="$SBUILD/xtensa_simd.map" > "$BUILD/sizes.json"
 python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline_idf$ESP_IDF_VERSION.json" "$BUILD/sizes.json" "$@"
 echo "RESULT: PASS"

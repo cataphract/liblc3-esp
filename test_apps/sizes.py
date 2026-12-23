@@ -23,7 +23,10 @@ def sizes(path):
         return {"iram": iram, "ram": lib["ram_st_total"] - iram, "flash": lib["flash_total"]}
 
     lib = next(a for a in json.loads(text).values() if a["abbrev_name"] == "liblc3.a")
-    s = {name: v["size"] for m in lib["memory_types"].values() for name, v in m["sections"].items()}
+    s = {}   # a section can be in several memory types: on the ESP32-S3, .iram0.text is in IRAM and in DIRAM
+    for m in lib["memory_types"].values():
+        for name, v in m["sections"].items():
+            s[name] = s.get(name, 0) + v["size"]
     iram = s.get(".iram0.text", 0)
     ram = sum(v for name, v in s.items() if name.startswith(".dram0."))
     flash = sum(v for name, v in s.items() if name.startswith(".flash."))
