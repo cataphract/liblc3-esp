@@ -32,6 +32,9 @@
 #include "mdct_fx.h"
 #include "spec.h"
 #include "plc.h"
+#if LC3_S3_VECTOR
+#include "../../s3/enc_bands.h"
+#endif
 
 
 int lc3_fast_encode = 1;
@@ -201,7 +204,13 @@ static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
 _Static_assert(sizeof(fast_scratch.q) >= (60 + 480) * sizeof(int16_t), "time samples must fit in q");
 #define fast_ltpf_work ((int16_t *)fast_scratch.x)
 _Static_assert(sizeof(fast_scratch.x) >= LC3_LTPF_ANALYSE_FX_WORK * sizeof(int16_t), "LTPF analysis must fit in x");
+#if LC3_S3_VECTOR
+static __typeof__(fast_scratch) fast_scratch __attribute__((aligned(16)));   /* for the vector loads */
+#endif
 #else
+#if LC3_S3_VECTOR
+static int32_t fast_x_scratch[480] __attribute__((aligned(16)));   /* the spectrum: the encoder is not aligned */
+#endif
 static int32_t fast_q_scratch[480];
 #if LC3_ENCODER_LTPF
 static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
@@ -382,6 +391,10 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
+#if LC3_S3_VECTOR
+    int32_t ab[LC3_MAX_NE] __attribute__((aligned(16)));
+    return lc3_s3_energies((const int32_t *)x, lim, nb, Eb, ab, lim[nb] / 4);
+#endif
     uint32_t t_all = 0;
 
     for (int iband = 0, i = lim[iband]; iband < nb; iband++) {
@@ -448,6 +461,16 @@ static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq
     int h = LC3_CLIP(39 - bx - bg, 0, 16);
     int sx = LC3_MIN(31 - bx, 12 + h), sg = 12 + h - sx;
     bool wide = sx < 0 || sg > 31 - bg;
+
+#if LC3_S3_VECTOR
+    /* the product keeps one more bit, for the rounding */
+    int sx1 = LC3_MIN(31 - bx, 13 + h), sg1 = 13 + h - sx1;
+    if (sg1 <= 31 - bg) {
+        lc3_s3_gains((int32_t *)X, gq, lim, nb, sx1, sg1);
+        i = lim[nb];
+        nb = 0;
+    }
+#endif
 
     for (int ib = 0; ib < nb; ib++) {
         int32_t g = gq[ib];
@@ -584,7 +607,11 @@ static int analyze_fast(struct lc3_encoder *encoder,
     i32a_t *X = (i32a_t *)fast_x_scratch;
 #else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
+#if LC3_S3_VECTOR
+    i32a_t *X = (i32a_t *)fast_x_scratch;
+#else
     i32a_t *X = (i32a_t *)(encoder->x + encoder->xs_off);
+#endif
 #endif
 
     if (lc3_mdct_forward_fx_q4(dt, encoder->sr_pcm, x, stride, xd, (int32_t *)X) != 0)
