@@ -973,6 +973,9 @@ int lc3_spec_decode(lc3_bits_t *bits,
  * -------------------------------------------------------------------------- */
 
 #include <math.h>
+#if LC3_S3_VECTOR
+#include "../../s3/enc_spec.h"
+#endif
 
 /* Gain tables, for g = FX_G_MIN .. FX_G_MAX. The gain index of the frame is g_idx = g + g_off with g_off from
  * resolve_gain_offset() in [110, 245] (up to 181 at 96 kHz) and g_idx in [0, 255], so g stays in [-245, 145]; the
@@ -1186,6 +1189,10 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
 {
     (void)nbytes;
     int n4 = lc3_ne(dt, sr) / 4;
+#if LC3_S3_VECTOR
+    int32_t e[LC3_MAX_NE / 4 + 4] __attribute__((aligned(16))), e_sum;
+    uint32_t x_max = lc3_s3_block_levels((int32_t *)x, 4 * n4, h, e, &e_sum);
+#else
     int32_t e[LC3_MAX_NE / 4], e_sum = 0;
     uint32_t x_max = 0;
 
@@ -1203,6 +1210,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
         e[i] = fx_db32_q16(a0*a0 + a1*a1 + a2*a2 + a3*a3) + (m ? s - h : 0) * 394566;
         e_sum += e[i] >> 4;
     }
+#endif
 
     int nbits = nbits_budget + ((nbits_off + (1 << 23)) >> 24);
     int g_int = 255 - g_off;
@@ -1229,6 +1237,10 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
             g = LC3_CLIP(g, g_lo + 1, g_int - 1);
 
         int gn = g * k_20_28;
+#if LC3_S3_VECTOR
+        struct lc3_s3_level_sum sum = { .j = j0 };
+        int v = lc3_s3_level_sum(e, &sum, gn), slope = sum.slope * k_20_28, j1 = sum.j;
+#else
         int j, v = 0, slope = 0;
 
         for (j = j0; j >= 0 && e[j] < gn; j--);
@@ -1244,6 +1256,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
             else
                 v += 2*e_diff - (36 << 16), slope += 2*k_20_28;
         }
+#endif
 
         int d = v - v_max, up = d > 0;
 
@@ -1269,6 +1282,7 @@ static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x,
     return g_int;
 }
 
+#if !LC3_S3_VECTOR
 /* one coefficient of quantize_nbits_fx(): returns the magnitude (Q4) and stores the signed value */
 __attribute__((always_inline))
 static inline uint32_t quantize1_fx(int32_t xi, uint32_t gm, int gs, bool wide, uint32_t hi_max, int32_t *q)
@@ -1397,7 +1411,18 @@ static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int 
 
     return (nbits_sig + nbits_lsb * 2048 + 2047) / 2048;
 }
+#else
+static int quantize_nbits_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes, int g_int,
+    const int32_t *x, int h, int32_t *q, int *n, int nbits_budget, bool *p_lsb_mode)
+{
+    bool lsb_mode, high_rate = resolve_modes(sr, nbytes, &lsb_mode);
 
+    return lc3_s3_quantize_nbits(x, q, lc3_ne(dt, sr), fx_gm[g_int - FX_G_MIN], fx_gs[g_int - FX_G_MIN] + h,
+        high_rate, lsb_mode, nbits_budget, n, p_lsb_mode);
+}
+#endif
+
+#if !LC3_S3_VECTOR
 static void put_quantized_fx(lc3_bits_t *bits,
     enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     const int32_t *x, int nq, bool lsb_mode)
@@ -1464,6 +1489,7 @@ static void put_quantized_fx(lc3_bits_t *bits,
 
     lc3_wloc_store(bits, &w);
 }
+#endif
 
 static void put_residual_fx(lc3_bits_t *bits, int nbits, int32_t *x, int n)
 {
@@ -1528,6 +1554,12 @@ static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
     uint64_t sum = 0;
     int i, ns = 0, z = 0, end = LC3_MIN(n, bw_stop);
 
+#if LC3_S3_VECTOR
+    ns = lc3_s3_noise(x, fx_gm[g_int - FX_G_MIN], fx_gs[g_int - FX_G_MIN] + h, 6 * (1 + dt), w, end, bw_stop, &sum);
+    if (ns < 0) {   /* a very large spectrum */
+        ns = 0;
+        sum = 0;
+#endif
     for (i = 6 * (1 + dt) - w; i < end; i++) {
         if ((uint32_t)(q[i] + 9) > 18)
             z = 0;
@@ -1544,6 +1576,9 @@ static int estimate_noise_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
         for (i -= w; i < bw_stop; i++)
             sum += (uint32_t)fx_abs(x[i]);
     }
+#if LC3_S3_VECTOR
+    }
+#endif
 
     /* v = 16 * sum_float in Q8 and nf = 8 - (int)(v / ns + 0.5), 0 from v = 7.5 ns on. The sum is cut to its 32
      * highest bits; a product of over 32 bits that needs a left shift is above that limit too. */
@@ -1616,7 +1651,11 @@ void lc3_spec_encode_fx(lc3_bits_t *bits,
 
     put_noise_factor(bits, side->nf);
 
+#if LC3_S3_VECTOR
+    lc3_s3_put_quantized(bits, q, lc3_ne(dt, sr), nq, resolve_modes(sr, nbytes, NULL), lsb_mode);
+#else
     put_quantized_fx(bits, dt, sr, nbytes, q, nq, lsb_mode);
+#endif
 
     int nbits_left = lc3_get_bits_left(bits);
 
