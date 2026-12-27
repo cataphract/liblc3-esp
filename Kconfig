@@ -74,7 +74,7 @@ menu "LC3 codec (liblc3-esp)"
     config LC3_XTENSA_SIMD
         bool "Xtensa vector instructions"
         depends on IDF_TARGET_ARCH_XTENSA && SOC_SIMD_INSTRUCTION_SUPPORTED && (LC3_ENCODER || LC3_DECODER)
-        default n
+        default y
         help
             Runs the fast encoder and decoder on assembly kernels for Xtensa chips that have Espressif's 128-bit vector
             instructions (ee.*), as the ESP32-S3. The output is bit for bit that of the C code. On the ESP32-S3, at 48 kHz

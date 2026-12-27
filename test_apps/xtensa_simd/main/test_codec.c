@@ -1,7 +1,7 @@
 /* The whole codec: encodes and decodes synthetic signals at every rate and frame duration, with changing frame sizes,
  * lost and damaged frames, and prints a hash of all bytes and samples for each case. The C code on a PC must print the
- * same hashes: host_codec.sh builds this file with it. On the board every case runs a second time while a task of
- * higher priority overwrites the vector registers at each tick; the hash must not change. */
+ * same hashes: host_codec.sh builds this file with it. On the board, but not in QEMU, every case runs a second time while
+ * a task of higher priority overwrites the vector registers at each tick; the hash must not change. */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,8 +17,10 @@ static uint32_t run_case(int dt, int sr);
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#if !CONFIG_TEST_IN_QEMU
 static volatile int stop, preempted, damaged;
 static void clobber(void *arg);
+#endif
 
 int test_codec(void)
 {
@@ -28,17 +30,26 @@ int test_codec(void)
         uint32_t h = run_case(dt, sr);
         printf("CODEC %d %d %08lx\n", dt, sr, (unsigned long)h);
 
+#if CONFIG_TEST_IN_QEMU
+        bad += h <= 1;   /* run_case failed */
+#else
         stop = 0;
         xTaskCreatePinnedToCore(clobber, "clobber", 4096, NULL, uxTaskPriorityGet(NULL) + 1, NULL, 1);
         bad += run_case(dt, sr) != h;
         stop = 1;
         while (stop)
             vTaskDelay(1);
+#endif
     }
+#if CONFIG_TEST_IN_QEMU
+    return bad;
+#else
     printf("preempted %d times, vector registers of the other task damaged %d times\n", preempted, damaged);
     return bad + damaged + !preempted;
+#endif
 }
 
+#if !CONFIG_TEST_IN_QEMU
 static void clobber(void *arg)
 {
     static uint32_t in[4] __attribute__((aligned(16))), out[4] __attribute__((aligned(16)));
@@ -59,6 +70,7 @@ static void clobber(void *arg)
     stop = 0;
     vTaskDelete(NULL);
 }
+#endif
 #else
 int main(void)
 {

@@ -5,7 +5,7 @@ liblc3. Each entry names the liblc3 release it is based on.
 
 ## Unreleased
 
-* `CONFIG_LC3_XTENSA_SIMD` (default n) runs the fast encoder and decoder on assembly kernels for Xtensa chips with
+* `CONFIG_LC3_XTENSA_SIMD` (default y where it exists) runs the fast encoder and decoder on assembly kernels for Xtensa chips with
   Espressif's vector instructions (ESP32-S3), with the same output.
 
 ## 2.0.0

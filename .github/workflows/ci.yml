@@ -33,6 +33,8 @@ jobs:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: . $IDF_PATH/export.sh && sh test_apps/build.sh
+      # the Xtensa vector code against the C code, in Espressif's QEMU
+      - run: . $IDF_PATH/export.sh && sh test_apps/xtensa_simd/run_qemu.sh
 
   # instructions per frame, codec state, heap (tables, peak, stable use) and stack against test/qemu/baseline.json
   bench:

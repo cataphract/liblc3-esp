@@ -1,6 +1,6 @@
 # Xtensa vector instructions: CONFIG_LC3_XTENSA_SIMD
 
-The option (default n) replaces the inner loops of the fast encoder and decoder by the assembly kernels of `xtensa/`. They
+The option (default y where it exists) replaces the inner loops of the fast encoder and decoder by the assembly kernels of `xtensa/`. They
 need Espressif's 128-bit vector extension of Xtensa (the `ee.*` instructions), which ESP-IDF declares for the ESP32-S3
 only; the option appears for any Xtensa target that has it. The vector instructions of RISC-V chips such as the ESP32-P4
 are different ones. The output is bit for bit that of the C code, so the quality and conformance results hold for both.
@@ -46,6 +46,10 @@ The vector registers belong to a coprocessor that ESP-IDF saves per task. Do not
 `test_apps/xtensa_simd` runs on the board. It compares the kernels with the C code on random and extreme input, and
 runs the whole codec at all rates while another task overwrites the vector registers. `test_apps/xtensa_simd/host_codec.sh` prints
 the hashes that its `CODEC` lines must show, from the C code on a PC. `test_apps/build.sh` builds the app and checks its size.
+
+`test_apps/xtensa_simd/run_qemu.sh` runs the same app in Espressif's QEMU, as CI does, and compares the hashes. It proves
+the output only: QEMU does not model the cycles, and does not save the vector registers when tasks switch, so it leaves out
+the task that overwrites them. After a change to the kernels, run the app on a board for both.
 
 ## Source layout
 
