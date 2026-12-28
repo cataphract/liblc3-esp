@@ -1,4 +1,4 @@
-version: "2.0.0"
+version: "2.1.0"
 description: liblc3 (Low Complexity Communication Codec) with a fast integer encoder and decoder, for chips with and without an FPU
 url: https://github.com/cataphract/liblc3-esp
 license: Apache-2.0
