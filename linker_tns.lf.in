@@ -9,3 +9,6 @@ entries:
     tns:quantize_rc_fx (noflash)
     tns:headroom_shift_fx (noflash)
     tns:forward_filtering_fx (noflash)
+    if LC3_XTENSA_SIMD = y:
+        xt_enc_tns (noflash)
+        xt_enc_dot (noflash)

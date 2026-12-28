@@ -1,0 +1,19 @@
+{
+ "enc48s_music": {"cycles, mean": 198884, "stack": 3604, "heap, peak": 9768, "heap, stable": 8164},
+ "enc48s_speech": {"cycles, mean": 202361, "stack": 3588, "heap, peak": 8164, "heap, stable": 8164},
+ "enc48s_75_music": {"cycles, mean": 165912, "stack": 3604, "heap, peak": 13736, "heap, stable": 12452},
+ "enc32m_music": {"cycles, mean": 97295, "stack": 3396, "heap, peak": 15716, "heap, stable": 14656},
+ "enc24m_speech": {"cycles, mean": 83688, "stack": 3412, "heap, peak": 18236, "heap, stable": 17448},
+ "enc16m_speech": {"cycles, mean": 68867, "stack": 3396, "heap, peak": 19712, "heap, stable": 19180},
+ "enc16m_75_speech": {"cycles, mean": 60928, "stack": 3412, "heap, peak": 21136, "heap, stable": 20708},
+ "enc8m_speech": {"cycles, mean": 56783, "stack": 3396, "heap, peak": 21936, "heap, stable": 21668},
+ "dec48s_music": {"cycles, mean": 167082, "stack": 3428, "heap, peak": 42476, "heap, stable": 42476},
+ "dec48s_speech": {"cycles, mean": 215752, "stack": 3428, "heap, peak": 42476, "heap, stable": 42476},
+ "dec48s_cast": {"cycles, mean": 166338, "stack": 3428, "heap, peak": 42476, "heap, stable": 42476},
+ "dec48s_75_music": {"cycles, mean": 127347, "stack": 3428, "heap, peak": 44016, "heap, stable": 44016},
+ "dec32m_music": {"cycles, mean": 57506, "stack": 3300, "heap, peak": 34864, "heap, stable": 34864},
+ "dec24m_speech": {"cycles, mean": 55978, "stack": 3236, "heap, peak": 35028, "heap, stable": 35028},
+ "dec16m_speech": {"cycles, mean": 39251, "stack": 3236, "heap, peak": 34552, "heap, stable": 34552},
+ "dec16m_75_speech": {"cycles, mean": 31773, "stack": 3236, "heap, peak": 35228, "heap, stable": 35228},
+ "dec8m_speech": {"cycles, mean": 24905, "stack": 3300, "heap, peak": 34448, "heap, stable": 34448}
+}

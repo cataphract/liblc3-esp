@@ -21,3 +21,9 @@ entries:
     ltpf:synthesize_fx_8 (noflash)
     ltpf:synthesize_fx_12 (noflash)
     plc:lc3_plc_synthesize_fx (noflash)
+    if LC3_XTENSA_SIMD = y:
+        xt_dec (noflash)
+        xt_dec_spec (noflash)
+        xt_dec_shape (noflash)
+        xt_dec_tns (noflash)
+        xt_dec_ltpf (noflash)

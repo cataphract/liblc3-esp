@@ -9,7 +9,7 @@ extern "C" {
 /* Encoder selection, a global read by lc3_setup_encoder() and at every lc3_encode() call (defined in
  * liblc3/src/lc3.c). Set it before the setup and do not change it while an encoder is in use.
  *
- *   1  fast integer encoder (default): no float per frame, for chips without an FPU. 7.5 and 10 ms frames at 8 to
+ *   1  fast integer encoder (default): no float per frame. 7.5 and 10 ms frames at 8 to
  *      48 kHz, also with a PCM rate above the coded rate (sr_pcm_hz). The frames signal no pitch at bitrates
  *      where the LTPF of the decoder has a null gain. lc3_setup_encoder() returns NULL for any other configuration (high-
  *      resolution mode, 2.5 and 5 ms frames, PCM rate below the coded rate) or when the tables of the integer MDCT

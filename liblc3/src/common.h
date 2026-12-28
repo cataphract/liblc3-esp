@@ -1,3 +1,4 @@
+/* Modified by cataphract, 2026: LC3_SIMD_ALIGNED, LC3_SIMD_ALIGN(), lc3_i32a, lc3_mulh(), lc3_mulhu() */
 /******************************************************************************
  *
  *  Copyright 2022 Google LLC
@@ -54,6 +55,36 @@
 #else
 #define LC3_IF_PLUS_HR(a, b) (b)
 #endif
+
+
+/**
+ * Alignment of the buffers that the vector kernels access (none without them)
+ */
+
+#if LC3_XTENSA_SIMD
+#define LC3_SIMD_ALIGNED __attribute__((aligned(16)))
+#else
+#define LC3_SIMD_ALIGNED
+#endif
+
+#define LC3_SIMD_ALIGN(p)  ( (void *)(((uintptr_t)(p) + 15) & ~(uintptr_t)15) )
+
+
+/**
+ * Integer codec
+ * i32a            32-bit value in memory declared with another type
+ * mulh, mulhu     High 32 bits of a 32 x 32 product, signed and unsigned (one instruction on RV32IM and Xtensa)
+ */
+
+typedef int32_t __attribute__((may_alias)) lc3_i32a;
+
+static inline int32_t lc3_mulh(int32_t a, int32_t b) {
+    return (int32_t)(((int64_t)a * b) >> 32);
+}
+
+static inline uint32_t lc3_mulhu(uint32_t a, uint32_t b) {
+    return (uint32_t)(((uint64_t)a * b) >> 32);
+}
 
 
 /**

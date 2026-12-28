@@ -56,12 +56,13 @@ void lc3_spec_analyze(
     float *x, lc3_spec_side_t *side);
 
 /* Integer spectrum path of the fast encoder: x = spectrum in Q(4+h), q = quantized values in Q4 (480 entries).
+ * The vector kernels clear x past its lc3_ne() values up to a multiple of 16.
  * lc3_spec_analyze_fx_ready() builds its gain tables (also built at the first analysis otherwise). */
 void lc3_spec_analyze_fx_ready(void);
 void lc3_spec_analyze_fx(
     enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw, int nbytes,
     bool pitch, const lc3_tns_data_t *tns, lc3_spec_analysis_t *spec,
-    const int32_t *x, int h, int32_t *q, lc3_spec_side_t *side);
+    int32_t *x, int h, int32_t *q, lc3_spec_side_t *side);
 void lc3_spec_encode_fx(lc3_bits_t *bits,
     enum lc3_dt dt, enum lc3_srate sr, int nbytes, const lc3_spec_side_t *side, int32_t *q);
 

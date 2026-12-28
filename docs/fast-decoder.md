@@ -44,12 +44,13 @@ The rows compare the two decoders, not the loss rates: PEAQ scores the two speec
 
 ## CPU
 
-Mean cycles per frame, all channels (`test_apps/h2_bench`, default placement: in flash, except the FFT that the encoder
-keeps in internal RAM; on the C6 the first half of each stream), and instructions per frame from `test/qemu`:
+Mean cycles per frame, all channels (`test_apps/bench`, default placement: in flash, except the FFT that the encoder
+keeps in internal RAM; on the C6 the first half of each stream), and instructions per frame of the emulated
+ESP32-C3 ([benchmarks.md](benchmarks.md)):
 
 | case | C6 cycles | H2 cycles | instructions, mean | worst |
 | --- | --- | --- | --- | --- |
-| 48 kHz stereo music, 10 ms, 120 B | 209k | 217k | 178k | 249k |
+| 48 kHz stereo music, 10 ms, 120 B | 209k | 217k | 179k | 249k |
 | 48 kHz stereo speech, 10 ms, 100 B (LTPF active) | 301k | 312k | 252k | 428k |
 | 48 kHz stereo music, 7.5 ms, 90 B | 168k | 175k | 143k | 198k |
 | 16 kHz mono speech, 10 ms, 40 B | 52k | 57k | 44k | 66k |
@@ -65,7 +66,7 @@ Share of the instructions, 48 kHz stereo:
 | TNS | 2 % | 5 % |
 | LTPF | under 1 % | 28 % |
 
-Against the float decoder on the C6 (160 MHz, generated signals, `test_apps/c6_decode`, time per frame):
+Against the float decoder on the C6 (160 MHz, generated signals, time per frame):
 
 | case | float decoder | fast decoder |
 | --- | --- | --- |

@@ -1,10 +1,17 @@
 # liblc3-esp
 
 [liblc3](https://github.com/google/liblc3) (LC3 / LC3 Plus codec, Apache-2.0)
-as an ESP-IDF component, with a fast integer encoder and decoder for chips
-without an FPU. Verified on the ESP32-C6 and ESP32-H2; other chips are untested. The
-upstream tree is under `liblc3/` (base v1.1.3, `96a3af0`); our changes are
-listed in [NOTICE](NOTICE).
+as an ESP-IDF component, with a fast integer encoder and decoder:
+
+* On chips without an FPU (ESP32-C6, ESP32-H2) they make LC3 practical: the
+  float code of liblc3 is many times slower there.
+* On the ESP32-S3, which has an FPU, they are still faster than the float code,
+  and assembly kernels for its vector instructions, on by default, make them
+  faster again: 48 kHz stereo encoding takes 8 % of one core, instead of 48 %
+  for the float code of liblc3 ([figures](#performance)).
+
+Verified on these three chips; others are untested. The upstream tree is under
+`liblc3/` (base v1.1.3, `96a3af0`); our changes are listed in [NOTICE](NOTICE).
 
 ## Use
 
@@ -111,25 +118,61 @@ runs it in a docker image, which is the only requirement; it is not part of `tes
 validation, corpus and the results: [docs/quality-eval.md](docs/quality-eval.md); how to run it:
 [test/perceptual/README.md](test/perceptual/README.md).
 
-## Performance and comparison with esp_audio_codec
+## Performance
 
-Espressif has a binary-only `esp_audio_codec` 2.7.0 against which this
-component was compared, in both placements of our per-frame code
-(`CONFIG_LC3_ENCODER_HOT_IN_IRAM`, `CONFIG_LC3_DECODER_HOT_IN_IRAM`, see Build
-options).
+### Float code, integer code and vector kernels on the ESP32-S3
 
-* Quality: Espressif's decoder has full-scale errors on 3 of 22 items; ours has none.
-* CPU, default placement: 4.6 to 6.5 times fewer encoder cycles, 1.5 to 2.3 times fewer decoder cycles.
-* Flash: 21 % (encoder) and 23 % (decoder) smaller image.
-* RAM: more internal RAM than Espressif's in every configuration.
+Share of one core at 240 MHz, mean over the frames, all channels, measured on a board with `test_apps/bench` (ESP-IDF 5.5.6,
+default flash and cache settings, no radio). The float code is the original one of Google's liblc3, which uses the FPU. The integer C
+code is the fast code with `CONFIG_LC3_XTENSA_SIMD` off; the vector kernels give the same output bit for bit.
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, 10 ms frames, no radio. CPU: cycle
-counter around the calls for all channels of a frame of music (48 kHz) or
-speech (16 kHz), in % of the frame duration; Espressif's is the median frame, ours
-the mean. RAM: total internal RAM per role (static of the library + heap per
-instance + one-time tables + stack of the task that calls).
+| case | float code (FPU) | integer C code | vector kernels (default) |
+| --- | --- | --- | --- |
+| encode 48 kHz stereo music, 10 ms, 120 B | 48.2 % | 18.0 % | 8.3 % |
+| encode 48 kHz stereo music, 7.5 ms, 90 B | 53.2 % | 19.2 % | 9.2 % |
+| encode 16 kHz mono speech, 10 ms, 40 B | 17.3 % | 7.3 % | 2.9 % |
+| decode 48 kHz stereo music, 10 ms, 120 B | 11.0 % | 10.0 % | 7.0 % |
+| decode 48 kHz stereo music, 7.5 ms, 90 B | 11.5 % | 10.5 % | 7.1 % |
+| decode 16 kHz mono speech, 10 ms, 40 B | 2.6 % | 2.4 % | 1.6 % |
 
-Encoder:
+The float code and the decoders ran from flash, the integer encoder from internal RAM. Cycles, memory cost and how the
+kernels work: [docs/xtensa-simd.md](docs/xtensa-simd.md).
+
+### Comparison with esp_audio_codec
+
+`esp_audio_codec` is Espressif's codec library, a binary; its GMF component `gmf_audio` uses it for LC3. Version 2.7.0
+was measured here, on an ESP32-S3 and an ESP32-C6. It has no build for the ESP32-H2.
+
+* CPU, default options: on the S3 our encoder needs 12 times fewer cycles and our decoder 3 times fewer; on the C6 4.6 to
+  6.5 and 1.5 to 2.3 times fewer. Its encoder does not reach real time at 48 kHz stereo on either, with the default cache and flash
+  settings.
+* RAM: ours needs more internal RAM in every configuration.
+* Flash: ours is 10 to 23 % smaller.
+* Quality: its encoder is close to ours. Its decoder makes large errors in some frames, up to full-scale noise, on 4
+  to 6 of the 22 test items; ours does on none.
+
+ESP32-S3 at 240 MHz, encoder:
+
+| | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
+| --- | --- | --- | --- | --- | --- | --- |
+| esp_audio_codec 2.7.0 | flash | 92.1 kB | 102 % (not real time) | 33.2 % | 13.4 kB | 7.4 kB |
+| esp_audio_codec 2.7.0, larger caches (a) | flash | 92.1 kB | 73.2 % | 19.9 % | 13.4 kB | 7.4 kB |
+| liblc3-esp | IRAM, LTPF in flash (default) | 83.1 kB | 8.3 % | 2.9 % | 47.0 kB | 41.4 kB |
+| liblc3-esp | flash | 83.1 kB | 30.8 % | 14.9 % | 15.7 kB | 10.2 kB |
+
+ESP32-S3 at 240 MHz, decoder:
+
+| | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
+| --- | --- | --- | --- | --- | --- | --- |
+| esp_audio_codec 2.7.0 | flash | 76.0 kB | 19.8 % | 5.1 % | 15.8 kB | 7.6 kB |
+| esp_audio_codec 2.7.0, larger caches (a) | flash | 76.0 kB | 18.6 % | 3.9 % | 15.8 kB | 7.6 kB |
+| liblc3-esp | flash (default) | 65.2 kB | 7.0 % | 1.6 % | 28.9 kB | 8.9 kB |
+| liblc3-esp | IRAM | 65.2 kB | 6.8 % | 1.5 % | 42.0 kB | 22.1 kB |
+
+(a) With the settings of Espressif's own test: 32 kB instruction cache, 64 kB data cache, QIO flash. Ours takes 8.1 % and 2.8 %
+(encoder), 6.8 % and 1.5 % (decoder) with them.
+
+ESP32-C6 at 160 MHz, encoder:
 
 | | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -137,7 +180,7 @@ Encoder:
 | liblc3-esp | IRAM, LTPF in flash (default) | 79.2 kB | 22.1 % | 9.1 % | 40.7 kB | 35.5 kB |
 | liblc3-esp | flash | 79.2 kB | 33.2 % | 14.3 % | 15.1 kB | 9.8 kB |
 
-Decoder:
+ESP32-C6 at 160 MHz, decoder:
 
 | | per-frame code in | flash image | CPU 48 kHz stereo 120 B | CPU 16 kHz mono 40 B | RAM 48 kHz stereo 120 B | RAM 16 kHz mono 40 B |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -145,14 +188,28 @@ Decoder:
 | liblc3-esp | flash (default) | 63.4 kB | 13.1 % | 3.2 % | 28.4 kB | 8.9 kB |
 | liblc3-esp | IRAM | 63.4 kB | 13.0 % | 3.2 % | 41.0 kB | 21.4 kB |
 
-liblc3-esp CPU figures are those of
-[docs/iram-options.md](docs/iram-options.md). Our RAM is
-the sum of the parts, each measured. Flash
-image: code, read-only data and initialised data of the role, from a link of
-the library objects with `--gc-sections` with the riscv32-esp-elf toolchain and no libc: Espressif's
-`lib/esp32c6/libesp_audio_codec.a` from the registry zip (roots `esp_lc3_enc_*` / `esp_lc3_dec_*`), ours compiled with
-`-O2 -ffunction-sections -fdata-sections -DLC3_REFERENCE_PATHS=0` and the role's `LC3_ENCODER` / `LC3_DECODER`; code
-placed in IRAM is stored in flash too, so the placement does not change it.
+Quality: PEAQ advanced ODG over the 22 items of [docs/quality-eval.md](docs/quality-eval.md), mean, and in brackets the largest loss of an item
+against the float code. The encoders were judged through the float decoder, the decoders on the streams of the float
+encoder:
+
+| | float code | encoder, liblc3-esp | encoder, esp_audio_codec | decoder, liblc3-esp | decoder, esp_audio_codec |
+| --- | --- | --- | --- | --- | --- |
+| 48 kHz, 120 B | -0.181 | -0.174 (-0.002) | -0.183 (-0.032) | -0.181 (0.000) | -0.217 (-1.058) |
+| 48 kHz, 100 B | -0.411 | -0.410 (-0.005) | -0.418 (-0.074) | -0.411 (-0.001) | -0.484 (-1.791) |
+| 16 kHz, 40 B | -1.465 | -1.466 (-0.007) | -1.471 (-0.057) | -1.465 (-0.003) | -1.527 (-0.840) |
+
+The noise of its decoder comes mostly where the sound turns to digital silence, with the streams of either encoder.
+
+How it was measured: ESP-IDF 5.5.6, 10 ms frames, no radio. CPU is the cycle counter around the calls for all channels of a frame
+of music (48 kHz) or speech (16 kHz), in % of the frame duration.
+
+* ESP32-S3: `test_apps/bench`, and a copy of it that calls `esp_audio_codec`, on the same board with the same recordings; means. The
+  outputs for the quality scores were computed in Espressif's QEMU, after 22 items had given the same bits there as on the board.
+* ESP32-C6: an earlier test app, with the first half of each recording. Espressif's figure is the median frame, ours the mean
+  ([docs/iram-options.md](docs/iram-options.md)).
+* RAM is the total internal RAM per role: static of the library, heap per instance, one-time tables, and stack of the
+  task that calls. Flash image is the code, read-only data and initialised data of the role; code placed in IRAM is stored in flash
+  too, so the placement does not change it.
 
 ## Build options
 
@@ -165,6 +222,9 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | `CONFIG_LC3_ENCODER_TNS_IN_IRAM` | as above | TNS of the encoder in internal RAM, +2.2 kB (`linker_tns.lf.in`) |
 | `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` | n | pitch analysis of the encoder in internal RAM, +3.4 kB; of use below 110 bytes (10 ms) or 83 bytes (7.5 ms) at 48 kHz and at lower rates (`linker_ltpf.lf.in`) |
 | `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +12.6 kB (`linker_dec.lf.in`) |
+| `CONFIG_LC3_XTENSA_SIMD` | y on the ESP32-S3, absent elsewhere | assembly kernels for Espressif's Xtensa vector instructions: same output, about 54 % off the encoder's time and 30 % off the decoder's at 48 kHz, for 7.4 kB more internal RAM and 8.1 kB more flash |
+
+The sizes of the `IN_IRAM` options are those of the ESP32-C6.
 
 A component that uses the codec selects what it needs (`select LC3_ENCODER`,
 ...). In a plain host build the macros `LC3_ENCODER` and `LC3_DECODER` default
@@ -172,7 +232,7 @@ to 1, `LC3_ENCODER_LTPF` to 1 and `LC3_REFERENCE_PATHS` to 0.
 
 What each placement costs in time: [docs/iram-options.md](docs/iram-options.md).
 
-`CONFIG_LC3_ENCODER_LTPF=n` saves 0.6 to 0.7 kB of state per encoder and 5.0 kB of
+`CONFIG_LC3_ENCODER_LTPF=n` saves 0.6 to 0.7 kB of state per encoder and 5.4 kB of
 flash, and 0.2 kB of internal RAM for code (3.2 kB with `CONFIG_LC3_ENCODER_LTPF_IN_IRAM`). At 48 kHz from 110 bytes (10 ms) or 83
 bytes (7.5 ms) per channel the stream is the same, because the postfilter of the
 decoder is off there. At lower bitrates and rates the encoder takes 37 to 49 %
@@ -188,7 +248,10 @@ Timings for 7.5 ms frames and the worst frame:
 ```
 sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
                         # with upstream, and test/noref.sh (build without the float paths)
-sh test_apps/build.sh   # ESP-IDF 5.5.6 or 6.1.1: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
+python test_apps/bench/bench.py build CHIP        # ESP-IDF 5.5.6 or 6.1.1; esp32c3, esp32c6, esp32h2, esp32s3: builds, code
+                                                  # placement, memory; runs nothing
+python test_apps/bench/bench.py qemu CHIP         # esp32c3, esp32s3: output, instructions and memory in Espressif's QEMU
+python test_apps/bench/bench.py board CHIP PORT   # output, cycles and memory on a board, which it flashes
 ```
 
 The perceptual evaluation is separate: `sh test/perceptual/run.sh` (needs only docker, not part of CI), see

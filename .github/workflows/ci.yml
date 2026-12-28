@@ -1,6 +1,7 @@
 name: ci
 on:
   push:
+    branches: [master]   # a branch is tested by its pull request
   pull_request:
 
 jobs:
@@ -12,11 +13,14 @@ jobs:
           fetch-depth: 0   # test/run.sh reads the pinned upstream commit from git
       - run: sh test/run.sh
 
-  esp32c6:
+  # test_apps/bench on every chip (docs/benchmarks.md). Espressif's QEMU has the ESP32-C3 and the ESP32-S3; the code for the
+  # ESP32-C6 and the ESP32-H2 is built and measured, but not run
+  bench:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        chip: [esp32c3, esp32c6, esp32h2, esp32s3]
         idf: [v5.5.6, v6.1.1]
     container:
       image: espressif/idf:${{ matrix.idf }}
@@ -27,31 +31,12 @@ jobs:
         - /usr/share/dotnet:/host/dotnet
         - /opt/ghc:/host/ghc
     steps:
-      - run: rm -rf /host/android/* /host/dotnet/* /host/ghc/* && df -h /
+      - name: Free disk space
+        run: rm -rf /host/android/* /host/dotnet/* /host/ghc/* && df -h /
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - run: . $IDF_PATH/export.sh && sh test_apps/build.sh
-
-  # instructions per frame, codec state, heap (tables, peak, stable use) and stack against test/qemu/baseline.json
-  bench:
-    runs-on: ubuntu-latest
-    container:
-      image: espressif/idf:v5.5.6
-      volumes:
-        - /usr/local/lib/android:/host/android
-        - /usr/share/dotnet:/host/dotnet
-        - /opt/ghc:/host/ghc
-    env:
-      QEMU_DIR: /opt/qemu-riscv32
-    steps:
-      - run: rm -rf /host/android/* /host/dotnet/* /host/ghc/* && df -h /
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        with:
-          path: /opt/qemu-riscv32
-          key: qemu-riscv32-${{ hashFiles('test/qemu/build_qemu.sh') }}
-      - run: apt-get update && apt-get install -y --no-install-recommends libglib2.0-dev pkg-config
-      - run: sh test/qemu/build_qemu.sh "$QEMU_DIR"
-      - run: . $IDF_PATH/export.sh && sh test/qemu/run.sh
+      - name: Build all variants, check warnings, code placement and memory
+        run: . $IDF_PATH/export.sh && python test_apps/bench/bench.py build ${{ matrix.chip }}
+      - name: Run in QEMU, check output, instructions, heap and stack (ESP32-C3 and S3 only)
+        if: matrix.chip == 'esp32c3' || matrix.chip == 'esp32s3'
+        run: . $IDF_PATH/export.sh && python test_apps/bench/bench.py qemu ${{ matrix.chip }}

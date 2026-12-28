@@ -61,7 +61,9 @@ bool lc3_ltpf_analyse(enum lc3_dt dt, enum lc3_srate sr,
  * The decisions are those of lc3_ltpf_analyse(), except for values within
  * rounding of a threshold or of one another.
  */
-#define LC3_LTPF_ANALYSE_FX_WORK  ( 4 + 404 + 180 + 2*128 )
+/* values of `work`: 8 zeros and the 404 values of the 12.8 KHz signal; 512 for the resampling on the vector kernels, in
+ * the place of the 4 + 192 + 2*128 of the later steps; alignment and reads past the end */
+#define LC3_LTPF_ANALYSE_FX_WORK  ( 8 + 404 + 512 + 36 )
 
 bool lc3_ltpf_analyse_fx(enum lc3_dt dt, enum lc3_srate sr,
     lc3_ltpf_analysis_fx_t *ltpf, const int16_t *x, lc3_ltpf_data_t *data, int16_t *work);

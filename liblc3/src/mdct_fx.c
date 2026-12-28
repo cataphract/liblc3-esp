@@ -20,25 +20,23 @@
 #include "mdct_fx.h"
 #include "tables.h"
 
-typedef int32_t __attribute__((may_alias)) i32a;
-typedef struct { i32a re, im; } cx_t;
+typedef struct { lc3_i32a re, im; } cx_t;
 
 #define FX_G 5   /* extra fractional bits of the data between the pre- and the post-rotation */
 
-/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
-static inline int32_t mulh(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 32); }
+static inline int32_t shl(int32_t v, int sh) { return (int32_t)((uint32_t)v << sh); }
 
 /* (a * wa + b * wb) / 2^31 for Q31 wa, wb */
 static inline int32_t mac2_q31(int32_t a, int32_t wa, int32_t b, int32_t wb)
 {
-    return (int32_t)((uint32_t)(mulh(a, wa) + mulh(b, wb)) << 1);
+    return (int32_t)((uint32_t)(lc3_mulh(a, wa) + lc3_mulh(b, wb)) << 1);
 }
 
 /* unshifted sum of two mulh, in unsigned arithmetic: sums of several of these are shifted left by 1 once, which equals
  * the sum of the individually shifted terms modulo 2^32 */
 static inline uint32_t mh2(int32_t a, int32_t wa, int32_t b, int32_t wb)
 {
-    return (uint32_t)mulh(a, wa) + (uint32_t)mulh(b, wb);
+    return (uint32_t)lc3_mulh(a, wa) + (uint32_t)lc3_mulh(b, wb);
 }
 
 struct fx_tab {
@@ -54,6 +52,9 @@ struct fx_tab {
     int32_t *bf4[3];              /* radix-4 pairs of bf2 stages (a > 1): [a * 3 complex] t, t^2, t^3 Q31; all stages
                                    * share the table of the last one */
     int32_t *iwin;                /* ns + nd, Q30: window of the inverse transform (built by lc3_mdct_fx_ready()) */
+#if LC3_XTENSA_SIMD
+    uint16_t *loc;                /* data order of the FFT of xt_mdct.S; NULL: the C code runs, and `win` has its order */
+#endif
 };
 
 static struct fx_tab *tabs[LC3_NUM_DT][LC3_NUM_SRATE];
@@ -63,6 +64,10 @@ static int32_t q31(double v)
     double r = nearbyint(v * 2147483648.0);
     return (int32_t)(r > 2147483647.0 ? 2147483647.0 : r < -2147483647.0 ? -2147483647.0 : r);
 }
+
+#if LC3_XTENSA_SIMD
+#include "xt_mdct_fx.h"
+#endif
 
 static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
 {
@@ -128,8 +133,6 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
      * 4 a: its entry 4 j is entry j of this one, so only the last pair needs a table */
     for (int p = np - 1; p >= 0; p--) {
         int s2 = 2*p, a = t->n2[s2];
-        if (a == 1)
-            continue;   /* a = 1: the twiddles are 1 and -i, handled without multiplications */
         t->bf4_step[p] = 1;
         if (p < np - 1) {
             t->bf4[p] = t->bf4[p + 1];
@@ -151,6 +154,11 @@ static struct fx_tab *get_tab(enum lc3_dt dt, enum lc3_srate sr)
             o[4] = q31(cr); o[5] = q31(ci);
         }
     }
+
+#if LC3_XTENSA_SIMD
+    if (!xt_loc(t))
+        goto fail;
+#endif
 
     tabs[dt][sr] = t;
     return t;
@@ -207,14 +215,14 @@ static inline void fft_bf3(int n3, const int32_t *tw, const cx_t *x, cx_t *y, in
             const int32_t *a = tw + 4*j;
             int32_t x1r = x1->re, x1i = x1->im, x2r = x2->re, x2i = x2->im;
 
-            int32_t t1r = (int32_t)(((uint32_t)mulh(x1r, a[0]) - (uint32_t)mulh(x1i, a[1])) << 1);
-            int32_t t1i = (int32_t)(((uint32_t)mulh(x1i, a[0]) + (uint32_t)mulh(x1r, a[1])) << 1);
-            int32_t t2r = (int32_t)(((uint32_t)mulh(x2r, a[2]) - (uint32_t)mulh(x2i, a[3])) << 1);
-            int32_t t2i = (int32_t)(((uint32_t)mulh(x2i, a[2]) + (uint32_t)mulh(x2r, a[3])) << 1);
+            int32_t t1r = (int32_t)(((uint32_t)lc3_mulh(x1r, a[0]) - (uint32_t)lc3_mulh(x1i, a[1])) << 1);
+            int32_t t1i = (int32_t)(((uint32_t)lc3_mulh(x1i, a[0]) + (uint32_t)lc3_mulh(x1r, a[1])) << 1);
+            int32_t t2r = (int32_t)(((uint32_t)lc3_mulh(x2r, a[2]) - (uint32_t)lc3_mulh(x2i, a[3])) << 1);
+            int32_t t2i = (int32_t)(((uint32_t)lc3_mulh(x2i, a[2]) + (uint32_t)lc3_mulh(x2r, a[3])) << 1);
 
             int32_t sr = t1r + t2r, si = t1i + t2i;
             int32_t mr = x0->re - ((sr + 1) >> 1), mi = x0->im - ((si + 1) >> 1);
-            int32_t dr = (int32_t)((uint32_t)mulh(t1r - t2r, SIN60) << 1), di = (int32_t)((uint32_t)mulh(t1i - t2i, SIN60) << 1);
+            int32_t dr = (int32_t)((uint32_t)lc3_mulh(t1r - t2r, SIN60) << 1), di = (int32_t)((uint32_t)lc3_mulh(t1i - t2i, SIN60) << 1);
 
             y0[j].re = x0->re + sr;  y0[j].im = x0->im + si;
             y1[j].re = mr + di;      y1[j].im = mi - dr;
@@ -268,25 +276,6 @@ static inline void fft_bf4(int a, const int32_t *tw, int step, const cx_t *x, cx
     }
 }
 
-/* The same with a = 1 (t = 1): no multiplications, exact */
-static inline void fft_bf4_a1(const cx_t *x, cx_t *y, int n)
-{
-    int q = n / 2;
-    const cx_t *xa = x, *xc = x + q, *xb = x + 2*q, *xd = x + 3*q;
-
-    for (int i = 0; i < n / 2; i++, y += 4, xa++, xb++, xc++, xd++) {
-        int32_t sr = xa->re + xb->re + xc->re + xd->re, si = xa->im + xb->im + xc->im + xd->im;
-        int32_t tr = xa->re + xb->re - xc->re - xd->re, ti = xa->im + xb->im - xc->im - xd->im;
-        int32_t ur = xa->re - xb->re, ui = xa->im - xb->im;
-        int32_t er = xc->re - xd->re, ei = xc->im - xd->im;
-
-        y[0].re = sr;       y[0].im = si;
-        y[2].re = tr;       y[2].im = ti;
-        y[1].re = ur + ei;  y[1].im = ui - er;
-        y[3].re = ur - ei;  y[3].im = ui + er;
-    }
-}
-
 static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y1)
 {
     cx_t *y[2] = { y1, y0 };
@@ -300,10 +289,7 @@ static cx_t *fft(const struct fx_tab *t, const cx_t *x, int n, cx_t *y0, cx_t *y
     for (i2 = 0; i2 + 1 < t->nb2 && t->n2[i2 + 1] == 2 * t->n2[i2]; i2 += 2, is ^= 1) {
         int a = t->n2[i2];
         n >>= 1;
-        if (a == 1)
-            fft_bf4_a1(y[is], y[is ^ 1], n);
-        else
-            fft_bf4(a, t->bf4[i2 / 2], t->bf4_step[i2 / 2], y[is], y[is ^ 1], n);
+        fft_bf4(a, t->bf4[i2 / 2], t->bf4_step[i2 / 2], y[is], y[is ^ 1], n);
         n >>= 1;
     }
 
@@ -370,8 +356,6 @@ static int mdct_window(const struct fx_tab *t, const int16_t *x, int stride, int
     return sh > 0 ? sh : 0;
 }
 
-static inline int32_t shl(int32_t v, int sh) { return (int32_t)((uint32_t)v << sh); }
-
 /* x carries FX_G + 1 more fractional bits (from mdct_window): shifted left by sh, times a Q31 factor, high word */
 static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, int sh, cx_t *y)
 {
@@ -384,27 +368,25 @@ static void mdct_pre_fft(const struct fx_tab *t, const int32_t *x, int sh, cx_t 
     while (x0 < x1) {
         int32_t uwr = w0[0], uwi = w0[1]; w0 += 2;
         int32_t xa = shl(*(--x1), sh), xb = shl(*x0, sh);
-        int32_t ur = mulh(-xa, uwr) + mulh(xb, uwi);
+        int32_t ur = lc3_mulh(-xa, uwr) + lc3_mulh(xb, uwi);
         xb = shl(*(x0++), sh); xa = shl(*x1, sh);
-        int32_t ui = mulh(xb, uwr) + mulh(xa, uwi);
+        int32_t ui = lc3_mulh(xb, uwr) + lc3_mulh(xa, uwi);
 
         w1 -= 2;
         int32_t vwr = w1[0], vwi = w1[1];
         xa = shl(*(--x1), sh); xb = shl(*x0, sh);
-        int32_t vr = mulh(-xa, vwi) + mulh(xb, vwr);
+        int32_t vr = lc3_mulh(-xa, vwi) + lc3_mulh(xb, vwr);
         xb = shl(*(x0++), sh); xa = shl(*x1, sh);
-        int32_t vi = -mulh(xb, vwi) - mulh(xa, vwr);
+        int32_t vi = -lc3_mulh(xb, vwi) - lc3_mulh(xa, vwr);
 
         y0->re = ur; y0->im = ui; y0++;
         --y1; y1->re = vr; y1->im = vi;
     }
 }
 
-typedef int32_t __attribute__((may_alias)) i32a_t;
-
-/* x carries FX_G = 5 fractional bits, so mulh(x, Q31 w) = x w 2^(FX_G - 1) = x w 16: the output is in Q4 (value x 16),
+/* x carries FX_G = 5 fractional bits, so lc3_mulh(x, Q31 w) = x w 2^(FX_G - 1) = x w 16: the output is in Q4 (value x 16),
  * after a right shift by sh, rounded */
-static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, int sh, i32a_t *y)
+static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, int sh, lc3_i32a *y)
 {
     int32_t rnd = sh ? 1 << (sh - 1) : 0;
     int n4 = t->n4, n8 = n4 >> 1;
@@ -412,16 +394,16 @@ static void mdct_post_fft_q4(const struct fx_tab *t, const cx_t *x, int sh, i32a
     const int32_t *w0 = t->rot + 2*n8, *w1 = w0 - 2;
     const cx_t *x0 = x + n8, *x1 = x0 - 1;
 
-    i32a_t *y0 = y + n4, *y1 = y0;
+    lc3_i32a *y0 = y + n4, *y1 = y0;
 
     for ( ; y1 > y; x0++, x1--, w0 += 2, w1 -= 2) {
         int32_t w0r = w0[0], w0i = w0[1], w1r = w1[0], w1i = w1[1];
         int32_t x0r = x0->re, x0i = x0->im, x1r = x1->re, x1i = x1->im;
 
-        *(y0++) = (mulh(x0i, w0i) + mulh(x0r, w0r) + rnd) >> sh;
-        *(y0++) = (mulh(x1r, w1i) - mulh(x1i, w1r) + rnd) >> sh;
-        *(--y1) = (mulh(x0r, w0i) - mulh(x0i, w0r) + rnd) >> sh;
-        *(--y1) = (mulh(x1i, w1i) + mulh(x1r, w1r) + rnd) >> sh;
+        *(y0++) = (lc3_mulh(x0i, w0i) + lc3_mulh(x0r, w0r) + rnd) >> sh;
+        *(y0++) = (lc3_mulh(x1r, w1i) - lc3_mulh(x1i, w1r) + rnd) >> sh;
+        *(--y1) = (lc3_mulh(x0r, w0i) - lc3_mulh(x0i, w0r) + rnd) >> sh;
+        *(--y1) = (lc3_mulh(x1i, w1i) + lc3_mulh(x1r, w1r) + rnd) >> sh;
     }
 }
 
@@ -435,14 +417,24 @@ int lc3_mdct_forward_fx_q4(enum lc3_dt dt, enum lc3_srate sr,
         t = tabs[dt][sr];
     }
 
-    cx_t buffer[LC3_MAX_NS / 2];
+    cx_t buffer[LC3_MAX_NS / 2] LC3_SIMD_ALIGNED;
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
 
+#if LC3_XTENSA_SIMD
+    if (t->loc) {
+        int32_t *b = (int32_t *)buffer;
+        int sh = xt_mdct_window(t, x, stride, d, b);
+        xt_mdct_pre_fft(t, b, sh);
+        xt_fft(t, b, y);
+        lc3_xt_mdct_post_fft(y, t->rot, t->n4, sh);
+        return 0;
+    }
+#endif
     int sh = mdct_window(t, x, stride, d, (int32_t *)buffer);
     mdct_pre_fft(t, (int32_t *)buffer, sh, buffer);
     cx_t *r = fft(t, buffer, ns/2, buffer, z);
-    mdct_post_fft_q4(t, r, sh, (i32a_t *)y);
+    mdct_post_fft_q4(t, r, sh, (lc3_i32a *)y);
     return 0;
 }
 
@@ -462,6 +454,13 @@ int lc3_mdct_fx_forward_ready(enum lc3_dt dt, enum lc3_srate sr)
         long r = lrintf(win[i] * 16384.0f);
         iwin[i] = (int16_t)(r > 32767 ? 32767 : r < -32768 ? -32768 : r);
     }
+#if LC3_XTENSA_SIMD
+    if (t->loc) {
+        bool ok = xt_win(t, iwin);
+        free(iwin);
+        return ok ? 0 : -1;
+    }
+#endif
     t->win = iwin;
     return 0;
 }
@@ -525,7 +524,7 @@ static void imdct_post_fft(const struct fx_tab *t, const cx_t *x, int32_t *y)
 /* x times the Q30 window w, to Q10 with the left shift k (k < 0: rounded right shift) */
 static inline int32_t imdct_mulw(int32_t x, int32_t w, int k)
 {
-    int32_t p = mulh(x, w);
+    int32_t p = lc3_mulh(x, w);
     return k >= 0 ? (int32_t)((uint32_t)p << k) : (p + (1 << (-k - 1))) >> -k;
 }
 
@@ -591,9 +590,21 @@ void lc3_mdct_inverse_fx(enum lc3_dt dt, enum lc3_srate sr,
 {
     const struct fx_tab *t = tabs[dt][sr];
 
-    cx_t buffer[LC3_MAX_NS / 2];
+    cx_t buffer[LC3_MAX_NS / 2] LC3_SIMD_ALIGNED;
     cx_t *z = (cx_t *)y;
     int ns = t->ns;
+
+#if LC3_XTENSA_SIMD
+    int s = -(e + 12);
+    if (t->loc && s > 0) {
+        int32_t *b = (int32_t *)buffer;
+        lc3_xt_imdct_pre_fft(x, t->rot, t->n4, b);
+        xt_fft(t, b, y);
+        lc3_xt_imdct_post_fft(y, t->rot, t->n4, b);
+        lc3_xt_imdct_window(b, t->iwin, s > 31 ? 31 : s, d, y, t->n4, t->nd);
+        return;
+    }
+#endif
 
     imdct_pre_fft(t, x, z);
     z = fft(t, z, ns/2, z, buffer);

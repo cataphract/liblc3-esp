@@ -32,6 +32,10 @@
 #include "mdct_fx.h"
 #include "spec.h"
 #include "plc.h"
+#if LC3_XTENSA_SIMD
+#include "xt_enc_bands.h"
+#include "xt_dec.h"
+#endif
 
 
 int lc3_fast_encode = 1;
@@ -195,13 +199,16 @@ LC3_EXPORT int lc3_delay_samples(int dt_us, int sr_hz)
  * spectrum is written later; 16-bit input is read where the caller has it instead), and fast_x_scratch the spectrum
  * (Q4) from the MDCT to the quantizer; otherwise the encoder holds the samples and the spectrum. The quantizer writes the first lc3_ne() <= LC3_MAX_NE values of q. */
 #if LC3_STATE_COMPACT
-static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch;
+static struct { int32_t x[480]; int32_t q[LC3_MAX_NE]; } fast_scratch LC3_SIMD_ALIGNED;
 #define fast_x_scratch fast_scratch.x
 #define fast_q_scratch fast_scratch.q
 _Static_assert(sizeof(fast_scratch.q) >= (60 + 480) * sizeof(int16_t), "time samples must fit in q");
 #define fast_ltpf_work ((int16_t *)fast_scratch.x)
 _Static_assert(sizeof(fast_scratch.x) >= LC3_LTPF_ANALYSE_FX_WORK * sizeof(int16_t), "LTPF analysis must fit in x");
 #else
+#if LC3_XTENSA_SIMD
+static int32_t fast_x_scratch[480] LC3_SIMD_ALIGNED;   /* the spectrum: the encoder is not aligned */
+#endif
 static int32_t fast_q_scratch[480];
 #if LC3_ENCODER_LTPF
 static int16_t fast_ltpf_work[LC3_LTPF_ANALYSE_FX_WORK];
@@ -361,8 +368,6 @@ static void load_float(
  *  x 16) from the integer MDCT to the bitstream.
  * -------------------------------------------------------------------------- */
 
-typedef int32_t __attribute__((may_alias)) i32a_t;
-
 /* SNS gains (Q20), shared by all encoders as the scratch above */
 static int32_t fast_gq_scratch[LC3_MAX_BANDS];
 static uint32_t fast_t_all;   /* bound of the spectrum magnitudes from energy_fx(), read by apply_band_gains() */
@@ -379,10 +384,14 @@ static bool fast_served(const struct lc3_encoder *encoder)
 /* Band energies of the Q4 spectrum, kept as integers: Eb[i] = sum(x^2) / n / 256 in Q16 (so float e = Eb / 65536). The
  * 8 bits below the unit of x^2 matter in near silence, where the mean over a band is below that unit.
  * Returns the OR over the spectrum of x ^ (x >> 31): |x| <= that value + 1 for every coefficient. */
-static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_srate sr, const i32a_t *x, uint64_t *Eb)
+static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_srate sr, const lc3_i32a *x, uint64_t *Eb)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
+#if LC3_XTENSA_SIMD
+    int32_t ab[LC3_MAX_NE] LC3_SIMD_ALIGNED;
+    return lc3_xt_energies((const int32_t *)x, lim, nb, Eb, ab, lim[nb] / 4);
+#else
     uint32_t t_all = 0;
 
     for (int iband = 0, i = lim[iband]; iband < nb; iband++) {
@@ -425,6 +434,7 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
     }
 
     return t_all;
+#endif
 }
 
 /* Multiplies the Q4 spectrum by the Q20 gain of each band; the coefficients above the last band (nsp > lim[nb]
@@ -435,7 +445,7 @@ static __attribute__((noinline)) uint32_t energy_fx(enum lc3_dt dt, enum lc3_sra
  * and sx + sg = 12 + h, it is the high word of the 64-bit product plus the top bit of its low word, the rounding bit.
  * |x| <= 2^bx (from energy_fx()) and g < 2^bg give bx + bg + h <= 47 (39 when h > 0), so such a pair of shifts exists; a larger product
  * (not reached by the integer MDCT of 16-bit samples) is formed in 64 bits with h = 0. */
-static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, i32a_t *X)
+static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq, lc3_i32a *X)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
@@ -450,18 +460,28 @@ static int apply_band_gains(enum lc3_dt dt, enum lc3_srate sr, const int32_t *gq
     int sx = LC3_MIN(31 - bx, 12 + h), sg = 12 + h - sx;
     bool wide = sx < 0 || sg > 31 - bg;
 
+#if LC3_XTENSA_SIMD
+    /* the product keeps one more bit, for the rounding */
+    int sx1 = LC3_MIN(31 - bx, 13 + h), sg1 = 13 + h - sx1;
+    if (sg1 <= 31 - bg) {
+        lc3_xt_gains((int32_t *)X, gq, lim, nb, sx1, sg1);
+        i = lim[nb];
+        nb = 0;
+    }
+#endif
+
     for (int ib = 0; ib < nb; ib++) {
         int32_t g = gq[ib];
         int ie = lim[ib+1];
 
         if (!wide) {
             g <<= sg;
-            for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++) {
+            for (lc3_i32a *x = X + i, *xe = X + ie; x < xe; x++) {
                 int32_t u = (int32_t)((uint32_t)*x << sx);
                 *x = (int32_t)(((int64_t)u * g) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g >> 31);
             }
         } else
-            for (i32a_t *x = X + i, *xe = X + ie; x < xe; x++)
+            for (lc3_i32a *x = X + i, *xe = X + ie; x < xe; x++)
                 *x = (int32_t)((*x * (int64_t)g + (1 << 19)) >> 20);
         i = ie;
     }
@@ -535,7 +555,7 @@ static enum lc3_bandwidth bwdet_fx(enum lc3_dt dt, enum lc3_srate sr, const uint
 
 /* Resampling of the spectrum to a lower coded rate, as lc3_mdct_forward() does it: the first ns coefficients of the
  * transform at the PCM rate, scaled by sqrt(ns / ns_pcm) (Q31, rounded) */
-static void rescale_fx(enum lc3_dt dt, enum lc3_srate sr_pcm, enum lc3_srate sr, i32a_t *X)
+static void rescale_fx(enum lc3_dt dt, enum lc3_srate sr_pcm, enum lc3_srate sr, lc3_i32a *X)
 {
     static const int32_t scale_q31[LC3_SRATE_48K+1][LC3_SRATE_48K+1] = {
         [LC3_SRATE_16K] = { 1518500250 },
@@ -548,7 +568,7 @@ static void rescale_fx(enum lc3_dt dt, enum lc3_srate sr_pcm, enum lc3_srate sr,
 
     /* (x g + 2^30) >> 31 as the high word of (2 x) g plus the top bit of its low word (bit 30 of x g, the rounding
      * bit). |x| < 2^30: the spectrum comes from 16-bit samples, |x| <= 32768 * 16 sqrt(2 / ns_pcm) (ns_pcm + nd) < 2^26 */
-    for (i32a_t *x = X, *xe = X + lc3_ns(dt, sr); x < xe; x++) {
+    for (lc3_i32a *x = X, *xe = X + lc3_ns(dt, sr); x < xe; x++) {
         int32_t u = (int32_t)((uint32_t)*x << 1);
         *x = (int32_t)(((int64_t)u * g) >> 32) + (int32_t)((uint32_t)u * (uint32_t)g >> 31);
     }
@@ -582,10 +602,13 @@ static int analyze_fast(struct lc3_encoder *encoder,
 
 #if LC3_STATE_COMPACT
     int16_t *xd = (int16_t *)(encoder->x + encoder_hist(encoder->sr_pcm) / 2);
-    i32a_t *X = (i32a_t *)fast_x_scratch;
 #else
     int16_t *xd = (int16_t *)(encoder->x + encoder->xd_off);
-    i32a_t *X = (i32a_t *)(encoder->x + encoder->xs_off);
+#endif
+#if LC3_STATE_COMPACT || LC3_XTENSA_SIMD
+    lc3_i32a *X = (lc3_i32a *)fast_x_scratch;
+#else
+    lc3_i32a *X = (lc3_i32a *)(encoder->x + encoder->xs_off);
 #endif
 
     if (lc3_mdct_forward_fx_q4(dt, encoder->sr_pcm, x, stride, xd, (int32_t *)X) != 0)
@@ -705,7 +728,7 @@ static int analyze(struct lc3_encoder *encoder,
         hist[i] = x[(ns - nt + i) * stride];
 #else
     /* nt and ns - nt are even, the int16 delay line is 4-byte aligned: move words */
-    i32a_t *dst = (i32a_t *)(xt - nt), *src = (i32a_t *)(xt + (ns-nt));
+    lc3_i32a *dst = (lc3_i32a *)(xt - nt), *src = (lc3_i32a *)(xt + (ns-nt));
     for (int i = 0; i < nt / 2; i++)
         dst[i] = src[i];
 #endif
@@ -1120,18 +1143,19 @@ static void complete(struct lc3_decoder *decoder)
 
 
 
-typedef int32_t __attribute__((may_alias)) dec_i32a;
-
 static void store_s16_fx(
     struct lc3_decoder *decoder, void *_pcm, int stride)
 {
     int16_t *pcm = _pcm;
 
-    const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
+    const lc3_i32a *xs = (lc3_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
+#if LC3_XTENSA_SIMD
+    lc3_xt_store_s16(xs, ns, pcm, stride);
+#else
     /* two samples per iteration (ns is even), one range test for both */
-    for (const dec_i32a *xe = xs + ns; xs < xe; xs += 2, pcm += 2 * stride) {
+    for (const lc3_i32a *xe = xs + ns; xs < xe; xs += 2, pcm += 2 * stride) {
         int32_t s0 = (xs[0] + (1 << 9)) >> 10;
         int32_t s1 = (xs[1] + (1 << 9)) >> 10;
 
@@ -1141,6 +1165,7 @@ static void store_s16_fx(
         pcm[0] = s0;
         pcm[stride] = s1;
     }
+#endif
 }
 
 static void store_s24_fx(
@@ -1148,7 +1173,7 @@ static void store_s24_fx(
 {
     int32_t *pcm = _pcm;
 
-    const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
+    const lc3_i32a *xs = (lc3_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
     for ( ; ns > 0; ns--, xs++, pcm += stride) {
@@ -1162,7 +1187,7 @@ static void store_s24_3le_fx(
 {
     uint8_t *pcm = _pcm;
 
-    const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
+    const lc3_i32a *xs = (lc3_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
     for ( ; ns > 0; ns--, xs++, pcm += 3*stride) {
@@ -1180,7 +1205,7 @@ static void store_float_fx(
 {
     float *pcm = _pcm;
 
-    const dec_i32a *xs = (dec_i32a *)decoder->x + decoder->xs_off;
+    const lc3_i32a *xs = (lc3_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(decoder->dt, decoder->sr_pcm);
 
     for ( ; ns > 0; ns--, xs++, pcm += stride) {
@@ -1198,7 +1223,7 @@ static int decode_fx(struct lc3_decoder *decoder,
     enum lc3_dt dt = decoder->dt;
     enum lc3_srate sr = decoder->sr;
 
-    dec_i32a *xf = (dec_i32a *)decoder->x + decoder->xs_off;
+    lc3_i32a *xf = (lc3_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(dt, sr);
     int ne = lc3_ne(dt, sr);
 
@@ -1239,12 +1264,6 @@ static inline int dec_bitlen(uint32_t v)
     return 32 - __builtin_clz(v);
 }
 
-/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
-static inline int32_t dec_mulh(int32_t a, int32_t b)
-{
-    return (int32_t)(((int64_t)a * b) >> 32);
-}
-
 /**
  * Global gain, SNS gains and scaling for the inverse MDCT
  * x               Spectrum, Q4 of the quantized values times 2^s0
@@ -1261,10 +1280,13 @@ static inline int32_t dec_mulh(int32_t a, int32_t b)
  * r = e + a + s0 - 3 - n (to the left when r < 0).
  */
 static int shape_fx(enum lc3_dt dt, enum lc3_srate sr,
-    const int32_t *x, int s0, const int8_t *n, const int32_t *m, dec_i32a *y)
+    const int32_t *x, int s0, const int8_t *n, const int32_t *m, lc3_i32a *y)
 {
     int nb = lc3_num_bands[dt][sr];
     const int *lim = lc3_band_lim[dt][sr];
+#if LC3_XTENSA_SIMD
+    return lc3_xt_shape(nb, lim, x, s0, n, m, (int32_t *)y);
+#else
     int8_t p[LC3_MAX_BANDS], t[LC3_MAX_BANDS];
     uint32_t l[LC3_MAX_BANDS];
     int tmax = INT32_MIN;
@@ -1318,24 +1340,25 @@ static int shape_fx(enum lc3_dt dt, enum lc3_srate sr,
 
         int32_t mb = m[ib];
         const int32_t *xp = x + i;
-        dec_i32a *yp = y + i, *ye = y + ie;
+        lc3_i32a *yp = y + i, *ye = y + ie;
         i = ie;
 
         if (a < 0) {    /* a peak of 31 bits or more (after the TNS filter) */
             for ( ; yp < ye; xp++, yp++) {
-                int32_t v = dec_mulh(*xp >> -a, mb);
+                int32_t v = lc3_mulh(*xp >> -a, mb);
                 *yp = r > 0 ? (v + (1 << (r - 1))) >> r : v << -r;
             }
         } else if (r > 0) {
             int32_t rnd = 1 << (r - 1);
             for ( ; yp < ye; xp++, yp++)
-                *yp = (dec_mulh(*xp << a, mb) + rnd) >> r;
+                *yp = (lc3_mulh(*xp << a, mb) + rnd) >> r;
         } else
             for ( ; yp < ye; xp++, yp++)
-                *yp = dec_mulh(*xp << a, mb) << -r;
+                *yp = lc3_mulh(*xp << a, mb) << -r;
     }
 
     return e;
+#endif
 }
 
 /**
@@ -1347,15 +1370,15 @@ static void synthesize_fx(struct lc3_decoder *decoder,
     enum lc3_dt dt = decoder->dt;
     enum lc3_srate sr = decoder->sr;
 
-    dec_i32a *xf = (dec_i32a *)decoder->x + decoder->xs_off;
+    lc3_i32a *xf = (lc3_i32a *)decoder->x + decoder->xs_off;
     int ns = lc3_ns(dt, sr);
     int ne = lc3_ne(dt, sr);
 
-    dec_i32a *xg = (dec_i32a *)decoder->x + decoder->xg_off;
-    dec_i32a *xs = xf;
+    lc3_i32a *xg = (lc3_i32a *)decoder->x + decoder->xg_off;
+    lc3_i32a *xs = xf;
 
-    dec_i32a *xd = (dec_i32a *)decoder->x + decoder->xd_off;
-    dec_i32a *xh = (dec_i32a *)decoder->x + decoder->xh_off;
+    lc3_i32a *xd = (lc3_i32a *)decoder->x + decoder->xd_off;
+    lc3_i32a *xh = (lc3_i32a *)decoder->x + decoder->xh_off;
 
     if (side) {
         int8_t n[LC3_MAX_BANDS];

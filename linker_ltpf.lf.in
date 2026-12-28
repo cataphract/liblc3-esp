@@ -17,3 +17,7 @@ entries:
     ltpf:refine_pitch_fx (noflash)
     ltpf:interpolate_corr_fx (noflash)
     ltpf:interpolate (noflash)
+    if LC3_XTENSA_SIMD = y:
+        xt_enc_ltpf (noflash)
+        if LC3_ENCODER_TNS_IN_IRAM = n:
+            xt_enc_dot (noflash)
