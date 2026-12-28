@@ -9,17 +9,17 @@
   "ram": 10201,
   "flash": 73665
  },
- "h2_bench": {
+ "bench_h2": {
   "iram": 19426,
   "ram": 10205,
   "flash": 96821
  },
- "h2_bench_iram": {
+ "bench_h2_iram": {
   "iram": 35374,
   "ram": 10205,
   "flash": 96853
  },
- "xtensa_simd": {
+ "bench_s3": {
   "iram": 25968,
   "ram": 10217,
   "flash": 100973

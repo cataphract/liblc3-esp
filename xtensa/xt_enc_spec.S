@@ -1,14 +1,22 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
-/* Xtensa vector kernels of the fast encoder: gain search, quantization, arithmetic coding. See xt_enc_spec.h.
- * Latencies the order of the instructions counts with: the result of a load, a multiply or a vector load can be used in
- * the second cycle after it; a taken branch costs 3 cycles. */
+/* Xtensa vector kernels of the fast encoder: gain search, quantization, arithmetic coding. See xt_enc_spec.h. */
 #include "xt_asm.h"
 #include "xt_enc_spec_asm.h"
+
+/* a9 += a sign bit for each of a13, a14 that is not 0; t is scratch */
+    .macro  SIGN_BITS t
+    movi    \t, -BIT
+    sub     a9, a9, \t
+    moveqz  \t, a13, a13
+    moveqz  \t, a14, a14
+    sub     a9, a9, \t
+    .endm
 
 /* ---- int32_t lc3_xt_quantize(struct lc3_xt_quant *p)
  * One pass over the pairs. a0 bits, a2 x, a3 q, a4 pairs of the half, a5 gm, a6 index of the half, a7 rows, a8 state,
  * a9 bits used so far - budget, a10 threshold, SAR shift. */
 #define Q_P       0
+#define Q_RET     32
 #define Q_NB_END  4
 #define Q_X_END   8
 #define Q_LSB     12
@@ -39,7 +47,7 @@ FUNC lc3_xt_quantize
     s32i.n  a4, a1, Q_LSBMODE
     l32i    a11, a2, QUANT_X
     movi.n  a8, 0
-    s32i.n  a0, a1, 32
+    s32i.n  a0, a1, Q_RET
     s32i.n  a2, a1, Q_P
     s32i.n  a9, a1, Q_NB_END
     s32i.n  a11, a1, Q_X_END
@@ -99,11 +107,7 @@ FUNC lc3_xt_quantize
     add.n   a8, a8, a15
     extui   a8, a8, 0, 8
     add.n   a9, a9, a12
-    movi    a12, -2048              /* a sign bit for each of a, b that is not 0 */
-    sub     a9, a9, a12
-    moveqz  a12, a13, a13
-    moveqz  a12, a14, a14
-    sub     a9, a9, a12
+    SIGN_BITS a12
 .Lq_sig:
     bgei    a9, 1, .Lq_exceed
     addi.n  a2, a2, 8
@@ -134,7 +138,7 @@ FUNC lc3_xt_quantize
     l32i.n  a15, a1, Q_P
     movi.n  a12, 0
     l32i    a4, a15, QUANT_PAIRS1
-    addmi   a6, a6, 0x100
+    addmi   a6, a6, INDEX_HALF
     s32i    a12, a15, QUANT_PAIRS1
     bgei    a4, 1, .Lq_half
 
@@ -148,7 +152,7 @@ FUNC lc3_xt_quantize
     s32i    a14, a15, QUANT_LSB_END
     s32i    a11, a15, QUANT_NBITS_END
     s32i    a12, a15, QUANT_X_END
-1:  l32i.n  a0, a1, 32
+1:  l32i.n  a0, a1, Q_RET
     mov.n   a2, a9
     retw.n
 
@@ -167,11 +171,7 @@ FUNC lc3_xt_quantize
     l32i.n  a15, a1, Q_LSBMODE
     s32i.n  a3, a1, Q_Q
     bnez    a15, .Lq_escape_lsb
-    movi    a15, -2048
-    sub     a9, a9, a15
-    moveqz  a15, a13, a13
-    moveqz  a15, a14, a14
-    sub     a9, a9, a15
+    SIGN_BITS a15
     srli    a12, a12, 2
     movi.n  a15, 0
 .Lq_plane:
@@ -181,11 +181,11 @@ FUNC lc3_xt_quantize
     slli    a3, a2, 4
     add.n   a2, a3, a2
     addx2   a2, a2, a0
-    l16ui   a2, a2, 32              /* bits[model][16] */
+    l16ui   a2, a2, 2*16              /* bits[model][16] */
     srli    a14, a14, 1
     addi.n  a15, a15, 1
     add.n   a9, a9, a2
-    addmi   a9, a9, 4096            /* the bits of the plane */
+    addmi   a9, a9, 2*BIT           /* the bits of the plane */
     bgeui   a15, 4, 1f
     addi.n  a11, a11, 1
 1:  bnez    a12, .Lq_plane
@@ -216,11 +216,7 @@ FUNC lc3_xt_quantize
 .Lq_escape_lsb:
     blti    a9, 1, 1f
     exceed_first                    /* by the zero pairs before this one */
-1:  movi    a15, -2048
-    sub     a9, a9, a15
-    moveqz  a15, a13, a13
-    moveqz  a15, a14, a14
-    sub     a9, a9, a15
+1:  SIGN_BITS a15
     l32i.n  a15, a1, Q_LSB
     srli    a12, a12, 3
     addi.n  a15, a15, 2
@@ -235,7 +231,7 @@ FUNC lc3_xt_quantize
     slli    a3, a2, 4
     add.n   a2, a3, a2
     addx2   a2, a2, a0
-    l16ui   a2, a2, 32
+    l16ui   a2, a2, 2*16
     addi.n  a11, a11, 1
     movi.n  a15, 1
     add.n   a9, a9, a2
@@ -276,7 +272,7 @@ ENDFUNC lc3_xt_quantize
     movi    a12, 1024
     addx8   a15, a15, a15
     addx4   a15, a15, a10
-    l16ui   a15, a15, 32
+    l16ui   a15, a15, 2*16
     sub     a12, a12, a15
     mull    a15, a15, a5
     mull    a5, a12, a5
@@ -376,7 +372,7 @@ FUNC lc3_xt_put_pairs
     l32i.n  a15, a1, P_P
     movi.n  a13, 0
     l32i.n  a12, a15, PUT_PAIRS1
-    addmi   a6, a6, 0x100
+    addmi   a6, a6, INDEX_HALF
     s32i.n  a13, a15, PUT_PAIRS1
     bgei    a12, 1, .Lp_half
 
@@ -580,7 +576,7 @@ ENDFUNC lc3_xt_put_pairs
 
 /* ---- uint32_t lc3_xt_levels(const int32_t *x, int groups, int32_t *e, const uint16_t (*log2m)[2], int32_t k,
  *                             int32_t *e_sum)
- * The levels of 4 blocks of 4 coefficients per turn. a0 sum, a2 x, a3 2 x 197283, a4 e, a5 log2m, a6 k, a7 197284,
+ * The levels of 4 blocks of 4 coefficients per turn. a0 sum, a2 x, a3 DB_PER_BIT_X2, a4 e, a5 log2m, a6 k, a7 DB_PER_BIT,
  * a8 .. a11 maxima of the blocks. Returns the largest |x|. */
 #define L_MAX     0
 #define L_END     16
@@ -645,8 +641,8 @@ FUNC lc3_xt_levels
     ee.zero.q q7
     s32i.n  a7, a1, L_ZERO
     ee.vst.128.ip q7, a1, 0
-    movi    a3, 2 * 197283
-    movi    a7, 197284
+    movi    a3, DB_PER_BIT_X2
+    movi    a7, DB_PER_BIT
 1:  ee.vld.128.ip q0, a2, 16
     ee.vld.128.ip q1, a2, 16
     ee.vsubs.s32 q4, q7, q0
@@ -703,7 +699,7 @@ ENDFUNC lc3_xt_levels
  * constant parts are added at the end from the counts. s->j becomes j, s->slope the count of d >= 0 plus that of d > 43. */
 FUNC lc3_xt_level_sum
     entry   a1, 48
-    l32i.n  a5, a3, 0
+    l32i.n  a5, a3, LEVEL_J
     movi.n  a15, 0
     addx4   a6, a5, a2
     addi.n  a5, a5, 1
@@ -712,8 +708,8 @@ FUNC lc3_xt_level_sum
     addi    a6, a6, -4
     bge     a7, a4, 2f
 1:  movi.n  a5, -1
-    s32i.n  a15, a3, 4
-    s32i.n  a5, a3, 0
+    s32i.n  a15, a3, LEVEL_SLOPE
+    s32i.n  a5, a3, LEVEL_J
     movi.n  a2, 0
     retw.n
 
@@ -722,7 +718,7 @@ FUNC lc3_xt_level_sum
     movi    a8, (43 << 16) + 1
     addi.n  a6, a6, 1               /* j */
     addi.n  a7, a4, -1
-    s32i.n  a6, a3, 0
+    s32i.n  a6, a3, LEVEL_J
     s32i.n  a7, a1, 0
     s32i.n  a8, a1, 4
     addi.n  a9, a1, 4
@@ -765,11 +761,11 @@ FUNC lc3_xt_level_sum
     add.n   a12, a12, a13
     add.n   a12, a12, a10
     neg     a12, a12
-    s32i.n  a12, a3, 4
+    s32i.n  a12, a3, LEVEL_SLOPE
     slli    a5, a5, 2
-    movi    a11, 281804
+    movi    a11, (7 << 16) - 1 - LEVEL_MIN      /* 43 - 36, less the + 1 and what every block gets below */
     mull    a8, a8, a5
-    movi    a13, 176947
+    movi    a13, LEVEL_MIN
     mull    a10, a10, a11
     addi.n  a6, a6, 1
     mull    a6, a6, a13

@@ -12,7 +12,8 @@ jobs:
           fetch-depth: 0   # test/run.sh reads the pinned upstream commit from git
       - run: sh test/run.sh
 
-  esp32c6:
+  # the test apps for the ESP32-C6, ESP32-H2 and ESP32-S3: warnings, code placement and sizes
+  build:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -33,8 +34,26 @@ jobs:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - run: . $IDF_PATH/export.sh && sh test_apps/build.sh
-      # the Xtensa vector code against the C code, in Espressif's QEMU
-      - run: . $IDF_PATH/export.sh && sh test_apps/xtensa_simd/run_qemu.sh
+
+  # test_apps/bench on an ESP32-S3 emulated by Espressif's QEMU: the output of the vector code against that of the C code,
+  # instructions per frame and heap
+  esp32s3-qemu:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        idf: [v5.5.6, v6.1.1]
+    container:
+      image: espressif/idf:${{ matrix.idf }}
+      volumes:
+        - /usr/local/lib/android:/host/android
+        - /usr/share/dotnet:/host/dotnet
+        - /opt/ghc:/host/ghc
+    steps:
+      - run: rm -rf /host/android/* /host/dotnet/* /host/ghc/* && df -h /
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: . $IDF_PATH/export.sh && sh test_apps/bench_qemu.sh
 
   # instructions per frame, codec state, heap (tables, peak, stable use) and stack against test/qemu/baseline.json
   bench:

@@ -43,22 +43,28 @@ The vector registers belong to a coprocessor that ESP-IDF saves per task. Do not
 
 ## Tests
 
-`test_apps/xtensa_simd` runs on the board. It compares the kernels with the C code on random and extreme input, and
-runs the whole codec at all rates while another task overwrites the vector registers. `test_apps/xtensa_simd/host_codec.sh` prints
-the hashes that its `CODEC` lines must show, from the C code on a PC. `test_apps/build.sh` builds the app and checks its size.
+`test_apps/bench` codes recordings, and synthetic signals at every rate and frame duration with lost, damaged and random
+frames. `test_apps/bench.py` runs it and compares the output with that of the C code on the host:
 
-`test_apps/xtensa_simd/run_qemu.sh` runs the same app in Espressif's QEMU, as CI does, and compares the hashes. It proves
-the output only: QEMU does not model the cycles, and does not save the vector registers when tasks switch, so it leaves out
-the task that overwrites them. After a change to the kernels, run the app on a board for both.
+* in Espressif's QEMU, in CI. The instructions per frame and the heap are judged too. QEMU does not model the cycles, and does
+  not save the vector registers when tasks switch.
+* on a board, for the cycles, and with a second task that overwrites the vector registers during the synthetic signals.
+  Run it after a change to the kernels.
+
+These signals run 94 % of the instructions of the assembly. Most of the others are for magnitudes that no signal here reaches,
+as a peak of 31 bits after the TNS filter of the decoder.
 
 ## Source layout
 
 | files in `xtensa/` | content |
 | --- | --- |
 | `xt_mdct.S`, `xt_mdct_fx.h` | MDCT, both directions: kernels, and the code around them, part of `mdct_fx.c` |
-| `xt_enc_spec.*`, `xt_enc_bands.*`, `xt_enc_tns_ltpf.*` | encoder: spectrum; band energies and SNS; TNS, LTPF and attack detector |
+| `xt_enc_spec.*`, `xt_enc_bands.*` | encoder: spectrum; band energies, gains and SNS |
+| `xt_enc_tns.*`, `xt_enc_ltpf.*`, `xt_enc_attdet.*`, `xt_enc_dot.*` | encoder: TNS; LTPF; attack detector; correlation and magnitude, for TNS and LTPF |
 | `xt_dec.*`, `xt_dec_*.S` | decoder |
-| `xt_asm.h`, `xt_*_asm.h` | function macros; structure offsets, checked at compile time |
+| `xt_asm.h`, `xt_*_asm.h` | macros; constants and structure offsets that the assembly shares with the C code, checked at compile time (`xt_offset.h`) |
+
+Functions with external linkage start with `lc3_xt_`, static C functions with `xt_`.
 
 The C files of `liblc3/src` call them under `#if LC3_XTENSA_SIMD`, with the C code in the `#else` branch. Three things to
 know when changing the kernels:

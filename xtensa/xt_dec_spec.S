@@ -53,32 +53,32 @@
     mull    \p2, RANGE, \p2
 .endm
 
-/* add three bytes to the plain bits; p, t1..t3 are scratch */
-.macro  refill p, t1, t2, t3
-    l32i    \p, sp, SP(R_PBW)
-    l32i    \t1, sp, SP(R_START)
-    addi    \p, \p, -3
-    bgeu    \p, \t1, .Lfill\@
+/* add three bytes to the plain bits; A to D are scratch */
+.macro  refill
+    l32i    A, sp, SP(R_PBW)
+    l32i    B, sp, SP(R_START)
+    addi    A, A, -3
+    bgeu    A, B, .Lfill\@
     j       .Lbail
 .Lfill\@:
-    s32i    \p, sp, SP(R_PBW)
-    l8ui    \t1, \p, 2
-    l8ui    \t2, \p, 1
-    l8ui    \t3, \p, 0
-    slli    \t2, \t2, 8
-    or      \t1, \t1, \t2
-    slli    \t3, \t3, 16
-    or      \t1, \t1, \t3
-    movi    \t2, 1
-    slli    \t2, \t2, 24
-    add     \t1, \t1, \t2
-    addi    \t1, \t1, -1            /* the new marker, minus the old one */
-    nsau    \t2, AV
-    movi    \t3, 31
-    sub     \t2, \t3, \t2           /* count of bits in AV */
-    ssl     \t2
-    sll     \t1, \t1
-    add     AV, AV, \t1
+    s32i    A, sp, SP(R_PBW)
+    l8ui    B, A, 2
+    l8ui    C, A, 1
+    l8ui    D, A, 0
+    slli    C, C, 8
+    or      B, B, C
+    slli    D, D, 16
+    or      B, B, D
+    movi    C, 1
+    slli    C, C, 24
+    add     B, B, C
+    addi    B, B, -1            /* the new marker, minus the old one */
+    nsau    C, AV
+    movi    D, 31
+    sub     C, D, C           /* count of bits in AV */
+    ssl     C
+    sll     B, B
+    add     AV, AV, B
 .endm
 
 /* bring a byte to the arithmetic decoder */
@@ -102,13 +102,13 @@
     j       .Ldone
 .endm
 
-/* symbol a + 4 b without escape, of interval [lo, hi) */
-.macro  leaf a, b, lo, hi
+/* symbol s = a + 4 b without escape, of interval [lo, hi) */
+.macro  leaf s, lo, hi
     sub     RANGE, \hi, \lo
     sub     LOW, LOW, \lo
-    addi    STATE, STATE, 1+\a+\b
-    movi    A, 16*\a
-    .if \a
+    addi    STATE, STATE, 1 + (\s & 3) + (\s >> 2)
+    movi    A, 16*(\s & 3)
+    .if \s & 3
     mula.aa.ll A, I
     bbci    AV, 0, .La\@
     neg     A, A
@@ -116,10 +116,10 @@
     .endif
     s32i    A, X, 0
     addi    I, I, 1
-    movi    B, 16*\b
-    .if \b
+    movi    B, 16*(\s >> 2)
+    .if \s >> 2
     mula.aa.ll B, I
-    .if \a
+    .if \s & 3
     bbci    AV, 1, .Lb\@
     .else
     bbci    AV, 0, .Lb\@
@@ -129,7 +129,7 @@
     .endif
     s32i    B, X, 4
     addi    I, I, 1
-    .if \a && \b
+    .if (\s & 3) && (\s >> 2)
     srli    AV, AV, 2
     .else
     srli    AV, AV, 1
@@ -144,6 +144,93 @@
     sub     LOW, LOW, \lo
     movi    A, \s
     j       .Lesc_end
+.endm
+
+/* The search of the symbol, 1 to 15: LOW is at or above the bound of symbol 0, A, and below that of the escape, B. \lf is
+ * the end for a symbol, with its interval. far: these ends are long, out of the reach of some branches (which then go to a
+ * jump, that the common path does not meet) */
+.macro  search p, lf, far
+    products C, 8, D, 4
+    bgeu    LOW, C, .\p\()8
+    bgeu    LOW, D, .\p\()4
+
+    products B, 2, C, 3
+    .if \far
+    sub     M, LOW, B
+    bgez    M, .\p\()2
+    .else
+    bgeu    LOW, C, .\p\()3
+    bgeu    LOW, B, .\p\()2
+    .endif
+    \lf     1, A, B
+    .if \far
+.\p\()8:
+    j       .\p\()8_
+    .endif
+.\p\()4:
+    products A, 6, B, 5
+    bgeu    LOW, A, .\p\()6
+    bgeu    LOW, B, .\p\()5
+    \lf     4, D, B
+.\p\()5:
+    \lf     5, B, A
+.\p\()6:
+    l16ui   B, M, 2*7
+    mull    B, RANGE, B
+    bgeu    LOW, B, .\p\()7
+    \lf     6, A, B
+.\p\()7:
+    \lf     7, B, C
+.\p\()2:
+    .if \far
+    bgeu    LOW, C, .\p\()3
+    .endif
+    \lf     2, B, C
+.\p\()3:
+    \lf     3, C, D
+    .if \far
+.\p\()8_:
+    .else
+.\p\()8:
+    .endif
+    products D, 12, A, 10
+    bgeu    LOW, D, .\p\()12
+    bgeu    LOW, A, .\p\()10
+    l16ui   D, M, 2*9
+    mull    D, RANGE, D
+    bgeu    LOW, D, .\p\()9
+    \lf     8, C, D
+    .if \far
+.\p\()12:
+    j       .\p\()12_
+    .endif
+.\p\()9:
+    \lf     9, D, A
+.\p\()10:
+    l16ui   C, M, 2*11
+    mull    C, RANGE, C
+    bgeu    LOW, C, .\p\()11
+    \lf     10, A, C
+.\p\()11:
+    \lf     11, C, D
+    .if \far
+.\p\()12_:
+    .else
+.\p\()12:
+    .endif
+    products A, 14, C, 13
+    bgeu    LOW, A, .\p\()14
+    bgeu    LOW, C, .\p\()13
+    \lf     12, D, C
+.\p\()13:
+    \lf     13, C, A
+.\p\()14:
+    l16ui   C, M, 2*15
+    mull    C, RANGE, C
+    bgeu    LOW, C, .\p\()15
+    \lf     14, A, C
+.\p\()15:
+    \lf     15, C, B
 .endm
 
 /* ---- Pair ends with no bit in RANGE above 16 ---- */
@@ -205,7 +292,7 @@ FUNC lc3_xt_spec_pairs
     j       .Lpair
 
 .Lrefill:
-    refill  A, B, C, D
+    refill
 
 /* ---- A pair: model, then symbol 0 and escape ---- */
     .align  4
@@ -218,9 +305,9 @@ FUNC lc3_xt_spec_pairs
     l8ui    M, D, 0
     movi    C, lc3_spectrum_lows_fx
     addx8   M, M, M
-    addx4   M, M, C                 /* rows of 36 bytes */
+    addx4   M, M, C                 /* LOWS_ROW bytes */
     l16ui   A, M, 2*1
-    l16ui   B, M, 2*16
+    l16ui   B, M, 2*SYM_ESCAPE
     extui   RANGE, RANGE, 10, 14
     mull    A, RANGE, A
     mull    B, RANGE, B
@@ -241,68 +328,7 @@ FUNC lc3_xt_spec_pairs
 .Lnonzero:
     sub     C, LOW, B
     bgez    C, .Lescape
-    products C, 8, D, 4
-    bgeu    LOW, C, .Lt8
-    bgeu    LOW, D, .Lt4
-
-    products B, 2, C, 3
-    sub     M, LOW, B
-    bgez    M, .Lt2
-    leaf    1, 0, A, B
-.Lt8:
-    j       .Lt8_
-.Lt4:
-    products A, 6, B, 5
-    bgeu    LOW, A, .Lt6
-    bgeu    LOW, B, .Lt5
-    leaf    0, 1, D, B
-.Lt5:
-    leaf    1, 1, B, A
-.Lt6:
-    l16ui   B, M, 2*7
-    mull    B, RANGE, B
-    bgeu    LOW, B, .Lt7
-    leaf    2, 1, A, B
-.Lt7:
-    leaf    3, 1, B, C
-.Lt2:
-    bgeu    LOW, C, .Lt3
-    leaf    2, 0, B, C
-.Lt3:
-    leaf    3, 0, C, D
-.Lt8_:
-    products D, 12, A, 10
-    bgeu    LOW, D, .Lt12
-    bgeu    LOW, A, .Lt10
-    l16ui   D, M, 2*9
-    mull    D, RANGE, D
-    bgeu    LOW, D, .Lt9
-    leaf    0, 2, C, D
-.Lt12:
-    j       .Lt12_
-.Lt9:
-    leaf    1, 2, D, A
-.Lt10:
-    l16ui   C, M, 2*11
-    mull    C, RANGE, C
-    bgeu    LOW, C, .Lt11
-    leaf    2, 2, A, C
-.Lt11:
-    leaf    3, 2, C, D
-.Lt12_:
-    products A, 14, C, 13
-    bgeu    LOW, A, .Lt14
-    bgeu    LOW, C, .Lt13
-    leaf    0, 3, D, C
-.Lt13:
-    leaf    1, 3, C, A
-.Lt14:
-    l16ui   C, M, 2*15
-    mull    C, RANGE, C
-    bgeu    LOW, C, .Lt15
-    leaf    2, 3, A, C
-.Lt15:
-    leaf    3, 3, C, B
+    search  Lt, leaf, 1
 
 /* ---- Escape: symbol 16, of interval [B, 1024 RANGE) ---- */
 .Lescape:
@@ -348,7 +374,7 @@ FUNC lc3_xt_spec_pairs
     addx8   M, M, M
     addx4   M, M, C
     l16ui   A, M, 2*1
-    l16ui   B, M, 2*16
+    l16ui   B, M, 2*SYM_ESCAPE
     extui   RANGE, RANGE, 10, 14
     mull    A, RANGE, A
     mull    B, RANGE, B
@@ -362,68 +388,13 @@ FUNC lc3_xt_spec_pairs
 .Lesc_again:
     j       .Lesc
 .Lesc_refill:
-    refill  A, B, C, D
+    refill
     l32i    A, sp, SP_SKIP
     j       .Lesc_two
 .Le0:
     leaf_esc 0, D, A
 .Le1:
-    products C, 8, D, 4
-    bgeu    LOW, C, .Le8
-    bgeu    LOW, D, .Le4
-    products B, 2, C, 3
-    bgeu    LOW, C, .Le3
-    bgeu    LOW, B, .Le2
-    leaf_esc 1, A, B
-.Le2:
-    leaf_esc 2, B, C
-.Le3:
-    leaf_esc 3, C, D
-.Le4:
-    products A, 6, B, 5
-    bgeu    LOW, A, .Le6
-    bgeu    LOW, B, .Le5
-    leaf_esc 4, D, B
-.Le5:
-    leaf_esc 5, B, A
-.Le6:
-    l16ui   B, M, 2*7
-    mull    B, RANGE, B
-    bgeu    LOW, B, .Le7
-    leaf_esc 6, A, B
-.Le7:
-    leaf_esc 7, B, C
-.Le8:
-    products D, 12, A, 10
-    bgeu    LOW, D, .Le12
-    bgeu    LOW, A, .Le10
-    l16ui   D, M, 2*9
-    mull    D, RANGE, D
-    bgeu    LOW, D, .Le9
-    leaf_esc 8, C, D
-.Le9:
-    leaf_esc 9, D, A
-.Le10:
-    l16ui   C, M, 2*11
-    mull    C, RANGE, C
-    bgeu    LOW, C, .Le11
-    leaf_esc 10, A, C
-.Le11:
-    leaf_esc 11, C, D
-.Le12:
-    products A, 14, C, 13
-    bgeu    LOW, A, .Le14
-    bgeu    LOW, C, .Le13
-    leaf_esc 12, D, C
-.Le13:
-    leaf_esc 13, C, A
-.Le14:
-    l16ui   C, M, 2*15
-    mull    C, RANGE, C
-    bgeu    LOW, C, .Le15
-    leaf_esc 14, A, C
-.Le15:
-    leaf_esc 15, C, B
+    search  Le, leaf_esc, 0
 
 /* ---- Last symbol of a pair with escapes, in A ---- */
 .Lesc_end:
@@ -446,7 +417,7 @@ FUNC lc3_xt_spec_pairs
     sll     A, A
     or      UV, UV, A
     bgeui   AV, 4, .Lesc_sign
-    refill  A, B, C, D
+    refill
 .Lesc_sign:
     extui   A, UV, 0, 16
     slli    D, I, 4
@@ -504,8 +475,8 @@ FUNC lc3_xt_spec_noise
     entry   sp, 32
     slli    LIM, W, 1
     slli    W, W, 2
-    movi    MUL, 31821
-    movi    ADD, 13849
+    movi    MUL, SEED_MUL
+    movi    ADD, SEED_ADD
     neg     NS, S
     mov     Z, LIM
     loop    CNT, .Lnoise_end

@@ -5,12 +5,14 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
 ## Commands
 
 * `sh test/run.sh`: host gate (gcc, git). Must pass before every commit.
-* `sh test_apps/build.sh`: esp32c6 and esp32h2 builds, IRAM and memory size check, needs ESP-IDF 5.5.6 or 6.1.1 in the
+* `sh test_apps/build.sh`: esp32c6, esp32h2 and esp32s3 builds, IRAM and memory size check, needs ESP-IDF 5.5.6 or 6.1.1 in the
   environment (`. $IDF_PATH/export.sh`); CI runs it with both, each with its own size baseline. Must pass before every commit. Never flash from here.
 * `sh test/qemu/run.sh`: instructions per frame, codec state, heap (tables, peak, stable use) and stack in qemu-riscv32, against
   `test/qemu/baseline.json`; in CI. Needs the ESP-IDF environment and `sh test/qemu/build_qemu.sh` once.
-* `python test_apps/bench_board.py PORT BUILD_DIR`: cycles, heap and stack on an ESP32-H2, against `test_apps/bench_board_h2.json`;
-  the only script that flashes a board, not in CI.
+* `python test_apps/bench.py qemu BUILD_DIR`: the output on an ESP32-S3 in Espressif's QEMU (the Xtensa vector code)
+  against the C code on the host, instructions and heap against `test_apps/bench_qemu_*.json`; in CI.
+* `python test_apps/bench.py PORT BUILD_DIR`: the same on a board, with cycles, against `test_apps/bench_board_<chip>.json`;
+  the only script that flashes a board, not in CI. Run it on an ESP32-S3 after a change in `xtensa/`.
 * The benchmark limits are +2 % for CPU, RAM and code in internal RAM, +5 % for flash (docs/benchmarks.md). Update a
   baseline (`--update`) only for an increase that is wanted, and give the reason in the commit message.
 * `sh test/perceptual/run.sh`: PEAQ / ViSQOL quality gate against the float code of liblc3 (needs only docker, about five

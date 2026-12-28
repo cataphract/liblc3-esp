@@ -81,7 +81,7 @@ FUNC lc3_xt_shape_peaks
     mov     a2, VOR
     retw
 .Lempty:
-    movi    XA, -1024
+    movi    XA, B_EMPTY
     s32i    XA, BP, B_T
     s32i    XA, BP, B_NP
     j       .Lband_next

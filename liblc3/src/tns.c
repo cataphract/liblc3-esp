@@ -20,7 +20,8 @@
 #include "tns.h"
 #include "tables.h"
 #if LC3_XTENSA_SIMD
-#include "xt_enc_tns_ltpf.h"
+#include "xt_enc_dot.h"
+#include "xt_enc_tns.h"
 #include "xt_dec.h"
 #endif
 
@@ -519,12 +520,6 @@ int lc3_tns_get_data(lc3_bits_t *bits,
  *  Integer synthesis (fast decoder, lc3_fast_decode 1)
  * -------------------------------------------------------------------------- */
 
-/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
-static inline int32_t tns_mulh(int32_t a, int32_t b)
-{
-    return (int32_t)(((int64_t)a * b) >> 32);
-}
-
 /**
  * TNS synthesis on int32 coefficients, as lc3_tns_synthesize(): the same
  * lattice with the reflection coefficients of the table in Q15 (exact), each
@@ -566,20 +561,19 @@ void lc3_tns_synthesize_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
 #if LC3_XTENSA_SIMD
         if (ie > i0)
             lc3_xt_tns_filter(x + i0, ie - i0, s, rc, m);
-        i0 = ie;
-#endif
-
+#else
         for (int i = i0; i < ie; i++) {
             int32_t xi = x[i];
 
-            xi -= tns_mulh(s[m-1], rc[m-1]) << 1;
+            xi -= lc3_mulh(s[m-1], rc[m-1]) << 1;
             for (int k = m-2; k >= 0; k--) {
-                xi -= tns_mulh(s[k], rc[k]) << 1;
-                s[k+1] = s[k] + (tns_mulh(rc[k], xi) << 1);
+                xi -= lc3_mulh(s[k], rc[k]) << 1;
+                s[k+1] = s[k] + (lc3_mulh(rc[k], xi) << 1);
             }
             s[0] = xi;
             x[i] = xi;
         }
+#endif
 
         for (int k = 7; k >= m; k--)
             s[k] = 0;
@@ -666,7 +660,7 @@ void lc3_tns_analyze_fx(enum lc3_dt dt, enum lc3_bandwidth bw,
 /* a * b in Q31 */
 static inline int32_t tns_mul31(int32_t a, int32_t b)
 {
-    return (int32_t)((uint32_t)tns_mulh(a, b) << 1);
+    return (int32_t)((uint32_t)lc3_mulh(a, b) << 1);
 }
 
 /**
@@ -739,7 +733,7 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
 
 #if LC3_XTENSA_SIMD
         int32_t cx[9];
-        *mag |= xt_tns_autocorr(x, n, cx);
+        *mag |= lc3_xt_tns_autocorr(x, n, cx);
         int32_t e = cx[0];
         x += n;
 #else
@@ -779,7 +773,7 @@ static bool autocorr_fx(const int32_t *x, const uint8_t *len, int32_t r[9], uint
 #endif
             for (int i = 0; i < 4; i++) {
                 int32_t q = (int32_t)(((int64_t)(int32_t)((uint32_t)c[i] << e_sh) * inv) >> 32);   /* Q29 */
-                r[k+i] += tns_mulh(q, window[k+i]) * 4;
+                r[k+i] += lc3_mulh(q, window[k+i]) * 4;
             }
         }
     }
@@ -842,7 +836,7 @@ static __attribute__((noinline)) void weight_reflection_fx(int32_t err, int32_t 
     }
 
     /* gamma = 1 - 0.3 (2 - gain) = 0.4 + 0.3 gain, in Q31 */
-    int32_t gamma = 858993459 + tns_mulh(644245094, (int32_t)(tns_inv((uint32_t)err << 1) >> 1)) * 8;
+    int32_t gamma = 858993459 + lc3_mulh(644245094, (int32_t)(tns_inv((uint32_t)err << 1) >> 1)) * 8;
     int32_t g = gamma;
     for (int i = 0; i < 8; i++, g = tns_mul31(g, gamma))
         a[i] = tns_mul31(a[i], g);
@@ -851,7 +845,7 @@ static __attribute__((noinline)) void weight_reflection_fx(int32_t err, int32_t 
         int32_t k = a[m];
         k = rc[m] = k >= 1 << 27 ? INT32_MAX : k <= -(1 << 27) ? -INT32_MAX : (int32_t)((uint32_t)k << 4);
 
-        int32_t e = (1 << 30) - tns_mulh(k, k);     /* 1 - k^2 in Q30 */
+        int32_t e = (1 << 30) - lc3_mulh(k, k);     /* 1 - k^2 in Q30 */
         if (m == 0 || e <= 0)
             continue;
         int sh = __builtin_clz(e) - 1;
@@ -925,7 +919,7 @@ static void forward_filtering_fx(int32_t *x, int n, const int *rc_q, int m, int3
     }
 
 #if LC3_XTENSA_SIMD
-    xt_tns_forward_filtering(x, n, rc, m, s, sh);
+    lc3_xt_tns_forward_filtering(x, n, rc, m, s, sh);
 #else
     /* always the 8 stages, on registers: a null coefficient only delays its state */
     int32_t s0 = s[0], s1 = s[1], s2 = s[2], s3 = s[3];

@@ -1,5 +1,6 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
-/* Fast decoder on Xtensa vector instructions (CONFIG_LC3_XTENSA_SIMD): same results as the C code of liblc3/src, bit for bit */
+/* Fast decoder on Xtensa vector instructions (CONFIG_LC3_XTENSA_SIMD): same results as the C code of liblc3/src, bit for
+ * bit. Where a function says that it reads past the end, the data is not used, but it must be memory of the codec. */
 #ifndef LC3_XT_DEC_H
 #define LC3_XT_DEC_H
 
@@ -23,7 +24,8 @@ void lc3_xt_fill_noise(int32_t *x, int i, int nq, int end, int w, int32_t s, uns
 
 /**
  * Gains and scaling for the inverse MDCT, as shape_fx() of lc3.c
- * nb, lim         Bands
+ * nb, lim         Bands, none empty
+ * x               Spectrum; the word past the end is read
  * return          Exponent of y
  */
 int lc3_xt_shape(int nb, const int *lim,
@@ -43,12 +45,13 @@ void lc3_xt_sns_gains(const int32_t *scf, int nb, int32_t g_log2,
 void lc3_xt_tns_filter(int32_t *x, int n, int32_t *s, const int32_t *rc, int m);
 
 /**
- * Samples in Q10 to PCM, as store_s16_fx() of lc3.c; n is a multiple of 4
+ * Samples in Q10 to PCM, as store_s16_fx() of lc3.c; n is a multiple of 4. Reads up to 16 bytes past the end of x
  */
 void lc3_xt_store_s16(const int32_t *x, int n, int16_t *pcm, int stride);
 
 /**
- * LTPF synthesis filter of width w (4, 6, 8 or 12), as synthesize_fx_template() of ltpf.c; n is a multiple of 4
+ * LTPF synthesis filter of width w (4, 6, 8 or 12), as synthesize_fx_template() of ltpf.c; n is a multiple of 4.
+ * Reads up to 16 bytes past the end of the lagged samples and of x
  */
 void lc3_xt_ltpf_synthesize(const int32_t *xh, int nh, int lag,
     const int32_t *x0, int32_t *x, int n, const int32_t *c, int w, int fade);

@@ -18,8 +18,8 @@ void lc3_xt_gains(int32_t *x, const int32_t *gq, const int *lim, int nb, int sx,
  * of the high words; */
 uint32_t lc3_xt_sns_smooth(const uint64_t *e, uint64_t *s);
 /* then the energy sum, on s >> shift with shift < 32, and the levels before the noise floor (-2^31 for a zero) */
-struct lc3_xt_sns_levels { int shift; uint32_t ratio; int32_t tilt; const int32_t *log2; };
-void lc3_xt_sns_levels(const uint64_t *s, int32_t *l, const struct lc3_xt_sns_levels *p, uint64_t *sum);
+struct lc3_xt_sns_params { int shift; uint32_t ratio; int32_t tilt; const int32_t *log2; };
+void lc3_xt_sns_levels(const uint64_t *s, int32_t *l, const struct lc3_xt_sns_params *p, uint64_t *sum);
 
 /* resolve_codebook_fx() with lim false */
 int lc3_xt_sns_codebook(const int32_t *scf, const int32_t (*cb)[8]);

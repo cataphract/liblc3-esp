@@ -19,7 +19,7 @@
 
 #include "attdet.h"
 #if LC3_XTENSA_SIMD
-#include "xt_enc_tns_ltpf.h"
+#include "xt_enc_attdet.h"
 #endif
 
 
@@ -147,12 +147,14 @@ bool lc3_attdet_run_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     int xn2 = average_fx(n, h + 6 - 2*n, 1), xn1 = average_fx(n, h + 6 - n, 1);
 
 #if LC3_XTENSA_SIMD
-    /* all the averages, those of the frame from xn[8] on */
+    static const int16_t xf_coef[8] LC3_SIMD_ALIGNED = { 1, -4, 3, -1, 31 };
+
+    /* all the averages, those of the frame from xn[8] on; the loops differ in the constants for average_fx() */
     int16_t xn[8 + 4*40] LC3_SIMD_ALIGNED;
     xn[6] = xn2, xn[7] = xn1;
     if (n == 3 && stride == 2)
-        for (int j = 0; j < nblk*40; j++, x += 6)
-            xn[8+j] = (x[0] + x[2] + x[4]) >> 2;
+        for (int j = 0; j < nblk*40; j++, x += 3*2)
+            xn[8+j] = average_fx(3, x, 2);
     else if (n == 3)
         for (int j = 0; j < nblk*40; j++, x += 3*stride)
             xn[8+j] = average_fx(3, x, stride);
@@ -163,7 +165,7 @@ bool lc3_attdet_run_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 
     for (int i = 0; i < nblk; i++) {
 #if LC3_XTENSA_SIMD
-        int32_t e = xt_attdet_block_energy(xn + 8 + 40*i);
+        int32_t e = lc3_xt_attdet_energy(xn + 8 + 40*i, 40 / 8, xf_coef);
 #else
         int32_t e = block_energy_fx(n, &x, stride, &xn1, &xn2);
 #endif

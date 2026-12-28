@@ -1,7 +1,16 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
-/* Offsets of the structures that the kernels of xt_dec_spec.S and xt_dec_shape.S use, checked in xt_dec.c. */
+/* What the decoder kernels know of the C code: checked in xt_dec.c, but for the generator of the noise. */
 #ifndef LC3_XT_DEC_ASM_H
 #define LC3_XT_DEC_ASM_H
+
+/* lc3_spectrum_lows_fx: bytes per row; the escape symbol. lc3_spectrum_rows_fx: bytes per row */
+#define LOWS_ROW   36
+#define ROWS_ROW   4
+#define SYM_ESCAPE 16
+
+/* seed = seed SEED_MUL + SEED_ADD: the noise filling of LC3, as in spec.c */
+#define SEED_MUL 31821
+#define SEED_ADD 13849
 
 /* struct xt_spec */
 #define R_LOW    0
@@ -26,5 +35,6 @@
 #define B_N   12
 #define B_NX  16
 #define B_SIZE 20
+#define B_EMPTY -1024     /* t and np of an empty band, far below any other */
 
 #endif

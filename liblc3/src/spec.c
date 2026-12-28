@@ -1148,9 +1148,6 @@ void lc3_spec_analyze_fx_ready(void)
 
 static inline int32_t fx_abs(int32_t v) { return v < 0 ? -v : v; }
 
-/* high 32 bits of an unsigned 32 x 32 product (one mulhu on RV32IM) */
-static inline uint32_t fx_mulhu(uint32_t a, uint32_t b) { return (uint32_t)(((uint64_t)a * b) >> 32); }
-
 /* 10 * log10(v / 256) in Q16 (v = sum of squares of Q4 values = 256 * the float sum); 0 gives -100 dB */
 static inline int32_t fx_db32_q16(uint32_t v)
 {
@@ -1162,20 +1159,20 @@ static inline int32_t fx_db32_q16(uint32_t v)
     uint32_t n = (h >> 26) & 31, frac = (h >> 10) & 0xFFFF;
     int32_t lm = (int32_t)fx_log2m[n] + (((int32_t)fx_log2m[n+1] - (int32_t)fx_log2m[n]) * (int32_t)frac >> 16);
 
-    return l * 197284 + (int32_t)fx_mulhu((uint32_t)lm << 16, 197284) - 1578276;
+    return l * 197284 + (int32_t)lc3_mulhu((uint32_t)lm << 16, 197284) - 1578276;
 }
 
 /**
  * Global gain estimation, integer (see estimate_gain), of the spectrum x in Q(4+h)
  */
-static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *x, int h,
+static int estimate_gain_fx(enum lc3_dt dt, enum lc3_srate sr, int32_t *x, int h,
     int nbytes, int nbits_budget, int32_t nbits_off, int g_off, bool *reset_off, int *g_min)
 {
     (void)nbytes;
     int n4 = lc3_ne(dt, sr) / 4;
 #if LC3_XTENSA_SIMD
     int32_t e[LC3_MAX_NE / 4 + 4] LC3_SIMD_ALIGNED, e_sum;
-    uint32_t x_max = lc3_xt_block_levels((int32_t *)x, 4 * n4, h, e, &e_sum);
+    uint32_t x_max = lc3_xt_block_levels(x, 4 * n4, h, e, &e_sum);
 #else
     int32_t e[LC3_MAX_NE / 4], e_sum = 0;
     uint32_t x_max = 0;
@@ -1290,7 +1287,7 @@ static inline uint32_t quantize1_fx(int32_t xi, uint32_t gm, int gs, bool wide, 
 {
     int32_t s = xi >> 31;
     uint32_t a = (uint32_t)((xi ^ s) - s);
-    uint32_t hi = fx_mulhu(a, gm);
+    uint32_t hi = lc3_mulhu(a, gm);
     uint32_t v = wide ? hi >> gs : hi >= hi_max ? 0x3fffffff : hi << (32 - gs) | a * gm >> gs;
 
     *q = ((int32_t)v ^ s) - s;
@@ -1603,7 +1600,7 @@ void lc3_spec_analyze_fx(
     enum lc3_dt dt, enum lc3_srate sr, enum lc3_bandwidth bw, int nbytes,
     bool pitch, const lc3_tns_data_t *tns,
     struct lc3_spec_analysis *spec,
-    const int32_t *x, int h, int32_t *q, struct lc3_spec_side *side)
+    int32_t *x, int h, int32_t *q, struct lc3_spec_side *side)
 {
     bool reset_off;
 

@@ -1,7 +1,7 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
-/* Xtensa vector kernels of the fast encoder on the bands: energies, gains and the SNS analysis. See xt_enc_bands.h.
- * Latencies as in xt_enc_spec.S. */
+/* Xtensa vector kernels of the fast encoder on the bands: energies, gains and the SNS analysis. See xt_enc_bands.h. */
 #include "xt_asm.h"
+#include "xt_enc_bands_asm.h"
 
 /* ---- uint32_t lc3_xt_energies(const int32_t *x, const int *lim, int nb, uint64_t *Eb, int32_t *ab, int blocks) */
 FUNC lc3_xt_energies
@@ -19,13 +19,7 @@ FUNC lc3_xt_energies
     ee.orq  q6, q6, q1
     ee.vsubs.s32 q1, q1, q2
     ee.vst.128.ip q1, a8, 16
-1:  ee.movi.32.a q6, a8, 0
-    ee.movi.32.a q6, a9, 1
-    ee.movi.32.a q6, a10, 2
-    ee.movi.32.a q6, a11, 3
-    or      a8, a8, a9
-    or      a10, a10, a11
-    or      a7, a8, a10
+1:  OR_LANES a7, q6, a8, a9, a10, a11
     mov.n   a2, a6
     l32i.n  a8, a3, 0
     movi.n  a0, 0
@@ -156,7 +150,8 @@ ENDFUNC lc3_xt_gains
 
 /* ---- uint32_t lc3_xt_sns_smooth(const uint64_t *e, uint64_t *s)
  * s[i] = e[i-1] + 2 e[i] + e[i+1] for 64 bands, with e[-1] = e[0] and e[64] = e[63]. Returns the OR of the high words;
- * e[i] < 2^61.  \e: e[i], \p: e[i-1] + e[i]; \n, \r: the same for the next band */
+ * e[i] < 2^61.  The macro does a band, on register pairs (low, high): \e = e[i] (overwritten), \p =
+ * e[i-1] + e[i] (becomes the result), \n = e[i+1], \r becomes e[i] + e[i+1]. It stores at a3 and ors the high words in a4 */
     .macro smooth el eh pl ph nl nh rl rh
     add.n   \rl, \el, \nl
     saltu   \rh, \rl, \el
@@ -198,7 +193,7 @@ FUNC lc3_xt_sns_smooth
     retw.n
 ENDFUNC lc3_xt_sns_smooth
 
-/* ---- void lc3_xt_sns_levels(const uint64_t *s, int32_t *l, const struct lc3_xt_sns_levels *p, uint64_t *sum)
+/* ---- void lc3_xt_sns_levels(const uint64_t *s, int32_t *l, const struct lc3_xt_sns_params *p, uint64_t *sum)
  * For 64 bands: sum += (s[i] >> shift) (ge[i] >> 8), ge[0] = 2^20, ge[i+1] = ge[i] ratio >> 30, and
  * l[i] = log2_fx(s[i]) + (i tilt + 128 >> 8) - (18 << 16), or -2^31 for s[i] = 0.
  * a2 s, a3 l, a4 shift, a5 ratio, a6 ge, a7 log2, a8:a9 sum, a10 i tilt + 128, a11 tilt */
@@ -207,10 +202,10 @@ FUNC lc3_xt_sns_levels
     s32i.n  a0, a1, 0
     s32i.n  a5, a1, 4
     movi.n  a8, 0
-    l32i.n  a5, a4, 4
-    l32i.n  a11, a4, 8
-    l32i.n  a7, a4, 12
-    l32i.n  a4, a4, 0
+    l32i.n  a5, a4, SNS_RATIO
+    l32i.n  a11, a4, SNS_TILT
+    l32i.n  a7, a4, SNS_LOG2
+    l32i.n  a4, a4, SNS_SHIFT
     movi.n  a9, 0
     movi.n  a6, 1
     movi    a10, 128
@@ -677,13 +672,7 @@ FUNC lc3_xt_sns_magnitudes
     ee.orq  q4, q0, q1              /* the bit length of the maximum is that of the OR */
     ee.orq  q5, q2, q3
     ee.orq  q4, q4, q5
-    ee.movi.32.a q4, a8, 0
-    ee.movi.32.a q4, a9, 1
-    ee.movi.32.a q4, a10, 2
-    ee.movi.32.a q4, a11, 3
-    or      a8, a8, a9
-    or      a10, a10, a11
-    or      a8, a8, a10
+    OR_LANES a8, q4, a8, a9, a10, a11
     nsau    a8, a8
     movi.n  a9, 20
     sub     a9, a9, a8              /* brings the maximum to 12 bits */

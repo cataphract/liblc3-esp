@@ -13,10 +13,11 @@ typedef int16_t __attribute__((may_alias)) i16a;
 static void *malloc16(size_t size)   /* aligned to 16 bytes, never freed */
 {
     void *p = malloc(size + 15);
-    return p ? (void *)(((uintptr_t)p + 15) & ~(uintptr_t)15) : NULL;
+    return p ? LC3_SIMD_ALIGN(p) : NULL;
 }
 
-/* The offsets of the first input of the butterflies of the last stage: input i of a stage, of radix r, is n / r apart,
+/* Sets t->loc (NULL for the sizes that run in C): the offsets of the first input of the butterflies of the last stage, whose first entries
+ * serve the stages before it: input i of a stage, of radix r, is n / r apart,
  * n the count of points that the stages before it left. False when out of memory */
 static bool xt_loc(struct fx_tab *t)
 {
@@ -42,7 +43,7 @@ static bool xt_loc(struct fx_tab *t)
     return true;
 }
 
-/* The window in the order in which mdct_window_xt() reads it, Q14, padded with zeros to blocks of 8 */
+/* The window in the order in which xt_mdct_window() reads it, Q14, padded with zeros to blocks of 8 */
 static bool xt_win(struct fx_tab *t, const int16_t *win)
 {
     int ns = t->ns, n = t->n4, e = t->nd - n, n8 = (n + 7) & ~7, e8 = (e + 7) & ~7;
@@ -69,7 +70,7 @@ static bool xt_win(struct fx_tab *t, const int16_t *win)
 /* ---- FFT ---- */
 
 /* fft() on the blocks x (overwritten), y in natural order */
-static inline __attribute__((always_inline)) void fft_xt(const struct fx_tab *t, int32_t *x, int32_t *y)
+static inline __attribute__((always_inline)) void xt_fft(const struct fx_tab *t, int32_t *x, int32_t *y)
 {
     int n = t->n4 / 5, i2;
 
@@ -80,7 +81,7 @@ static inline __attribute__((always_inline)) void fft_xt(const struct fx_tab *t,
 
     for (i2 = 0; i2 + 1 < t->nb2; i2 += 2) {
         const int32_t *tw = t->bf4[i2 / 2];
-        int a = t->n2[i2], step = 24 * t->bf4_step[i2 / 2];
+        int a = t->n2[i2], step = 3 * 2 * sizeof(int32_t) * t->bf4_step[i2 / 2];   /* three complex twiddles */
         n >>= 2;
         if (n == 1)
             lc3_xt_fft_bf4_last(x, t->loc, tw, a, y);
@@ -100,7 +101,7 @@ static inline __attribute__((always_inline)) void fft_xt(const struct fx_tab *t,
 
 /* mdct_window() for the kernels. The first n samples of the delay line are in reverse order; y is that of
  * mdct_window(), but for the reverse order of the words in each 16 bytes of its second half. y is aligned to 16 */
-static inline __attribute__((always_inline)) int mdct_window_xt(
+static inline __attribute__((always_inline)) int xt_mdct_window(
     const struct fx_tab *t, const int16_t *x, int stride, int16_t *d, int32_t *y)
 {
     int n = t->n4, e = t->nd - n, n8 = (n + 7) & ~7, e8 = (e + 7) & ~7;
@@ -152,8 +153,8 @@ static inline __attribute__((always_inline)) int mdct_window_xt(
     return sh > 0 ? sh : 0;
 }
 
-/* mdct_pre_fft() in place, from the order of mdct_window_xt() to the blocks of the FFT */
-static inline __attribute__((always_inline)) void mdct_pre_fft_xt(const struct fx_tab *t, int32_t *x, int sh)
+/* mdct_pre_fft() in place, from the order of xt_mdct_window() to the blocks of the FFT */
+static inline __attribute__((always_inline)) void xt_mdct_pre_fft(const struct fx_tab *t, int32_t *x, int sh)
 {
     int n = t->n4;
 
@@ -163,11 +164,11 @@ static inline __attribute__((always_inline)) void mdct_pre_fft_xt(const struct f
         for (int i = 0; i < 2; i++) {
             const int32_t *w = t->rot + n - 4 + 2*i, *v = t->rot + n + 2 - 2*i;
             int32_t xb = shl(b[2*i], sh), xa = shl(b[4 + 2*i], sh);
-            o[i] = mulh(-xa, w[0]) + mulh(xb, w[1]);
-            o[4 + i] = mulh(xb, w[0]) + mulh(xa, w[1]);
+            o[i] = lc3_mulh(-xa, w[0]) + lc3_mulh(xb, w[1]);
+            o[4 + i] = lc3_mulh(xb, w[0]) + lc3_mulh(xa, w[1]);
             xb = shl(b[2*i + 1], sh); xa = shl(b[4 + 2*i + 1], sh);
-            o[3 - i] = mulh(-xa, v[1]) + mulh(xb, v[0]);
-            o[7 - i] = -mulh(xb, v[1]) - mulh(xa, v[0]);
+            o[3 - i] = lc3_mulh(-xa, v[1]) + lc3_mulh(xb, v[0]);
+            o[7 - i] = -lc3_mulh(xb, v[1]) - lc3_mulh(xa, v[0]);
         }
         memcpy(b, o, sizeof(o));
     }

@@ -44,7 +44,7 @@ The rows compare the two decoders, not the loss rates: PEAQ scores the two speec
 
 ## CPU
 
-Mean cycles per frame, all channels (`test_apps/h2_bench`, default placement: in flash, except the FFT that the encoder
+Mean cycles per frame, all channels (`test_apps/bench`, default placement: in flash, except the FFT that the encoder
 keeps in internal RAM; on the C6 the first half of each stream), and instructions per frame from `test/qemu`:
 
 | case | C6 cycles | H2 cycles | instructions, mean | worst |

@@ -1,22 +1,14 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
 /* Fast decoder on Xtensa vector instructions, see xt_dec.h. The loops in assembly are in xt_dec_*.S */
 
-#include <stddef.h>
 #include <string.h>
 #include "xt_dec.h"
 #include "xt_dec_asm.h"
+#include "xt_offset.h"
 #include "tables.h"
 #include "tables_fx.h"
 
 #if LC3_DECODER
-
-/* the assembly knows the offset */
-#define AT(s, m, o) _Static_assert(offsetof(s, m) == (o), "offset of " #m)
-
-static inline int32_t mulsh(int32_t a, int32_t b)
-{
-    return (int32_t)(((int64_t)a * b) >> 32);
-}
 
 /* 32 - bit length of v */
 static inline int nsau(uint32_t v)
@@ -60,6 +52,9 @@ AT(struct xt_spec, index, R_INDEX);
 AT(struct xt_spec, end, R_END);
 AT(struct xt_spec, start, R_START);
 AT(struct xt_spec, skip, R_SKIP);
+
+_Static_assert(sizeof(lc3_spectrum_lows_fx[0]) == LOWS_ROW, "rows of lc3_spectrum_lows_fx");
+_Static_assert(sizeof(lc3_spectrum_rows_fx[0]) == ROWS_ROW, "rows of lc3_spectrum_rows_fx");
 
 int lc3_xt_spec_pairs(struct xt_spec *r);
 unsigned lc3_xt_spec_noise(int32_t *x, int n, int w, int s, unsigned seed, int *z);
@@ -108,7 +103,6 @@ int lc3_xt_get_quantized(lc3_bits_t *bits, bool high_rate, int nq, int ne,
 
 void lc3_xt_fill_noise(int32_t *x, int i, int nq, int end, int w, int32_t s, unsigned seed)
 {
-    const unsigned mul = 31821, add = 13849;
     int z = 2*w;            /* zeros to skip before the next one is filled */
 
     if (i < nq)
@@ -120,7 +114,7 @@ void lc3_xt_fill_noise(int32_t *x, int i, int nq, int end, int w, int32_t s, uns
         i = nq;
     i += LC3_MAX(z, 0);
     for (int32_t *p = x + i - w, *pe = x + end; p < pe; p++) {
-        seed = seed * mul + add;
+        seed = seed * SEED_MUL + SEED_ADD;   /* bits above 15 have no effect on those below */
         *p = seed & 0x8000 ? -s : s;
     }
 }
@@ -193,7 +187,7 @@ int lc3_xt_shape(int nb, const int *lim,
         int s = ks - b->n, r = ks - 34 - b->np, a = r + 32 - s;
 
         for (int i = 0; i < b->nx; i++) {
-            int32_t u = r >= 31 ? 0 : mulsh(a < 0 ? *x >> -a : *x << a, *m);
+            int32_t u = r >= 31 ? 0 : lc3_mulh(a < 0 ? *x >> -a : *x << a, *m);
             x++;
             *y++ = r > 0 ? r >= 31 ? 0 : (u + (1 << (r - 1))) >> r : u << -r;
         }
@@ -207,7 +201,8 @@ void lc3_xt_sns_gains(const int32_t *scf, int nb, int32_t g_log2,
 {
     int32_t t, v, d, f;
 
-    /* k = (t >> 13) & 63, v = exp2[k] + ((exp2[k+1] - exp2[k]) f >> 13) with the 13 low bits f of t */
+    /* k = (t >> 13) & 63, v = exp2[k] + ((exp2[k+1] - exp2[k]) f >> 13) with the 13 low bits f of t, here at the top of
+     * a word */
     __asm__ volatile (
         "loop       %[nb], 1f\n"
         "l32i       %[t], %[scf], 0\n"
@@ -219,8 +214,6 @@ void lc3_xt_sns_gains(const int32_t *scf, int nb, int32_t g_log2,
         "l32i       %[d], %[f], 4\n"
         "slli       %[f], %[t], 19\n"
         "sub        %[d], %[d], %[v]\n"
-        "srli       %[f], %[f], 6\n"
-        "slli       %[d], %[d], 6\n"
         "srai       %[t], %[t], 19\n"
         "muluh      %[d], %[d], %[f]\n"
         "clamps     %[t], %[t], 7\n"
@@ -351,7 +344,7 @@ void lc3_xt_store_s16(const int32_t *x, int n, int16_t *pcm, int stride)
  * -------------------------------------------------------------------------- */
 
 #define LTPF_BLOCK 16   /* less than the smallest lag, less half a filter: the lagged samples of a block are final */
-#define LTPF_HIST  12   /* samples kept before a block, 11 used */
+#define LTPF_HIST  12   /* samples kept before a block, 11 used: three vectors, see keep_history() */
 
 void lc3_xt_ltpf_kernel(const int32_t *y, const int32_t *x, const int32_t *c, int32_t *out, int n4, int loops);
 void lc3_xt_ltpf_kernel_6(const int32_t *y, const int32_t *x, const int32_t *c, int32_t *out, int n4, int loops);
@@ -429,7 +422,7 @@ void lc3_xt_ltpf_synthesize(const int32_t *xh, int nh, int lag,
 
         if (fade)
             for (int j = 0; j < nb; j++, g += g_incr)
-                x[j] -= mulsh(-ub[j] << 2, g);
+                x[j] -= lc3_mulh(-ub[j] << 2, g);
 
         x += nb;
         keep_history(yb);

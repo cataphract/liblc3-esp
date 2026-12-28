@@ -12,9 +12,6 @@
  *  the butterflies with twiddle j; the first entries of the table serve every stage.
  *
  *  Vector additions saturate, those of C wrap: the ranges given in mdct_fx.c (every value below 2^30) exclude both.
- *
- *  Scheduling: one instruction per cycle; the result of a load, of mulsh and of a vector multiplication can be used by
- *  the second instruction after it without a stall.
  ******************************************************************************/
 
 #include "xt_asm.h"
@@ -62,6 +59,32 @@
     add.n   \t, \t, \b
     .endm
 
+/* Outputs 1 to 4 of the radix-5 butterfly, their real or their imaginary parts, from q6 = x0, q0 = s14, q1 = s23 and
+ * the differences d14 = \a, d23 = \b of the other part, which \op1 adds to or subtracts from outputs 1 and 2 and \op2
+ * does the opposite to outputs 4 and 3 */
+    .macro FIN5 a, b, op1, op2, inc
+    .irp l, 0, 1, 2, 3
+    MUL2    q0, q1, \l, a5, a6, a6, a5, a11, a12, a13, a14
+    .endr
+    .irp l, 0, 1, 2, 3
+    MUL2    \a, \b, \l, a7, a8, a8, a9, a11, a12, a13, a14
+    .endr
+    ee.vadds.s32 q7, q6, q0
+    ee.vadds.s32 q7, q7, q0
+    ee.vadds.s32 \a, \a, \a
+    \op1 q0, q7, \a
+    \op2 \a, q7, \a
+    ee.vadds.s32 q7, q6, q1
+    ee.vadds.s32 q7, q7, q1
+    ee.vadds.s32 \b, \b, \b
+    \op1 q1, q7, \b
+    \op2 \b, q7, \b
+    ee.vst.128.xp q0, a10, a3
+    ee.vst.128.xp q1, a10, a3
+    ee.vst.128.xp \b, a10, a3
+    ee.vst.128.ip \a, a10, \inc
+    .endm
+
 /* void lc3_xt_fft5(int32_t *x, int n): n butterflies of radix 5 (n a multiple of 4), inputs n apart */
 FUNC lc3_xt_fft5
     entry   a1, 32
@@ -94,26 +117,7 @@ FUNC lc3_xt_fft5
     ee.vadds.s32 q7, q6, q0
     ee.vadds.s32 q7, q7, q1
     ee.vst.128.ip q7, a2, 16
-    .irp l, 0, 1, 2, 3
-    MUL2    q0, q1, \l, a5, a6, a6, a5, a11, a12, a13, a14
-    .endr
-    .irp l, 0, 1, 2, 3
-    MUL2    q2, q3, \l, a7, a8, a8, a9, a11, a12, a13, a14
-    .endr
-    ee.vadds.s32 q7, q6, q0
-    ee.vadds.s32 q7, q7, q0
-    ee.vadds.s32 q2, q2, q2
-    ee.vsubs.s32 q0, q7, q2
-    ee.vadds.s32 q2, q7, q2
-    ee.vadds.s32 q7, q6, q1
-    ee.vadds.s32 q7, q7, q1
-    ee.vadds.s32 q3, q3, q3
-    ee.vsubs.s32 q1, q7, q3
-    ee.vadds.s32 q3, q7, q3
-    ee.vst.128.xp q0, a10, a3
-    ee.vst.128.xp q1, a10, a3
-    ee.vst.128.xp q3, a10, a3
-    ee.vst.128.ip q2, a10, 16
+    FIN5    q2, q3, ee.vsubs.s32, ee.vadds.s32, 16
 
     ee.vld.128.xp q7, a10, a4
     ee.vld.128.xp q2, a10, a4
@@ -125,26 +129,7 @@ FUNC lc3_xt_fft5
     ee.vadds.s32 q7, q6, q0
     ee.vadds.s32 q7, q7, q1
     ee.vst.128.ip q7, a2, 16
-    .irp l, 0, 1, 2, 3
-    MUL2    q0, q1, \l, a5, a6, a6, a5, a11, a12, a13, a14
-    .endr
-    .irp l, 0, 1, 2, 3
-    MUL2    q4, q5, \l, a7, a8, a8, a9, a11, a12, a13, a14
-    .endr
-    ee.vadds.s32 q7, q6, q0
-    ee.vadds.s32 q7, q7, q0
-    ee.vadds.s32 q4, q4, q4
-    ee.vadds.s32 q0, q7, q4
-    ee.vsubs.s32 q4, q7, q4
-    ee.vadds.s32 q7, q6, q1
-    ee.vadds.s32 q7, q7, q1
-    ee.vadds.s32 q5, q5, q5
-    ee.vadds.s32 q1, q7, q5
-    ee.vsubs.s32 q5, q7, q5
-    ee.vst.128.xp q0, a10, a3
-    ee.vst.128.xp q1, a10, a3
-    ee.vst.128.xp q5, a10, a3
-    ee.vst.128.ip q4, a10, 0
+    FIN5    q4, q5, ee.vadds.s32, ee.vsubs.s32, 0
     addi.n  a15, a15, -1
     bnez    a15, .Lf5
     retw.n
@@ -414,9 +399,7 @@ FUNC lc3_xt_fft_bf2_last
     retw.n
 ENDFUNC lc3_xt_fft_bf2_last
 
-/* void lc3_xt_mdct_pre_fft(int32_t *x, const int32_t *rot, int n, int sh): the pre-rotation of mdct_pre_fft() in
- * place, 8 points per round, n / 8 rounds. x[0..n-1] is the window output, x[n..2n-1] too but with the order of the
- * words within each 16 bytes reversed */
+/* One point of each half: the lanes l of \lo and \up times the factor at \w, to the lanes m of \qt and \qa */
     .macro PRE lo, up, l, w, o0, o1, qt, qa, m
     l32i.n  a8, \w, \o0
     l32i.n  a9, \w, \o1
@@ -433,6 +416,9 @@ ENDFUNC lc3_xt_fft_bf2_last
     ee.movi.32.q \qa, a10, \m
     .endm
 
+/* void lc3_xt_mdct_pre_fft(int32_t *x, const int32_t *rot, int n, int sh): the pre-rotation of mdct_pre_fft() in
+ * place, 8 points per round, n / 8 rounds. x[0..n-1] is the window output, x[n..2n-1] too but with the order of the
+ * words within each 16 bytes reversed */
 FUNC lc3_xt_mdct_pre_fft
     entry   a1, 32
     addx8   a7, a4, a2
@@ -470,20 +456,7 @@ FUNC lc3_xt_mdct_pre_fft
     retw.n
 ENDFUNC lc3_xt_mdct_pre_fft
 
-/* void lc3_xt_mdct_post_fft(int32_t *y, const int32_t *rot, int n, int sh): mdct_post_fft_q4() in place */
-FUNC lc3_xt_mdct_post_fft
-    entry   a1, 32
-    movi.n  a6, 1                   /* a6: rounding, 1 << sh >> 1 */
-    ssl     a5
-    sll     a6, a6
-    srli    a6, a6, 1
-    ssr     a5
-    srli    a7, a4, 1
-    addx8   a2, a7, a2              /* a2, a4: y upwards, downwards */
-    addx8   a3, a7, a3              /* a3, a5: rot */
-    addi    a4, a2, -16
-    addi    a5, a3, -16
-    srli    a7, a7, 1
+/* The point at offset o of \y times the factor at \w: \t and \a, rounded with a6 and shifted by SAR */
     .macro POST y, w, o, a, b, wr, wi, t
     l32i.n  \a, \y, \o
     l32i.n  \b, \y, \o + 4
@@ -500,6 +473,21 @@ FUNC lc3_xt_mdct_post_fft
     sra     \t, \t
     sra     \a, \a
     .endm
+
+/* void lc3_xt_mdct_post_fft(int32_t *y, const int32_t *rot, int n, int sh): mdct_post_fft_q4() in place */
+FUNC lc3_xt_mdct_post_fft
+    entry   a1, 32
+    movi.n  a6, 1                   /* a6: rounding, 1 << sh >> 1 */
+    ssl     a5
+    sll     a6, a6
+    srli    a6, a6, 1
+    ssr     a5
+    srli    a7, a4, 1
+    addx8   a2, a7, a2              /* a2, a4: y upwards, downwards */
+    addx8   a3, a7, a3              /* a3, a5: rot */
+    addi    a4, a2, -16
+    addi    a5, a3, -16
+    srli    a7, a7, 1
     loopnez a7, .Lpost
     POST    a2, a3, 0, a8, a9, a10, a11, a12
     POST    a4, a5, 8, a13, a9, a10, a11, a14
@@ -521,6 +509,18 @@ FUNC lc3_xt_mdct_post_fft
     retw.n
 ENDFUNC lc3_xt_mdct_post_fft
 
+/* The rotation of (a8, a9) by the factor l at a3: a12 is one part of the result, a8 + a9 the other, not added yet */
+    .macro ROT l
+    l32i.n  a10, a3, 8*\l
+    l32i.n  a11, a3, 8*\l + 4
+    mulsh   a12, a8, a10
+    mulsh   a8, a8, a11
+    mulsh   a11, a9, a11
+    neg     a9, a9
+    mulsh   a9, a9, a10
+    add.n   a12, a12, a11
+    .endm
+
 /* void lc3_xt_imdct_pre_fft(const int32_t *x, const int32_t *rot, int n, int32_t *y): imdct_pre_fft(), y in blocks */
 FUNC lc3_xt_imdct_pre_fft
     entry   a1, 32
@@ -532,14 +532,7 @@ FUNC lc3_xt_imdct_pre_fft
     .irp l, 0, 1, 2, 3
     l32i.n  a8, a2, 8*\l
     l32i.n  a9, a6, 28 - 8*\l
-    l32i.n  a10, a3, 8*\l
-    l32i.n  a11, a3, 8*\l + 4
-    mulsh   a12, a8, a10
-    mulsh   a8, a8, a11
-    mulsh   a11, a9, a11
-    neg     a9, a9
-    mulsh   a9, a9, a10
-    add.n   a12, a12, a11
+    ROT     \l
     ee.movi.32.q q0, a12, \l
     add.n   a8, a8, a9
     ee.movi.32.q q1, a8, \l
@@ -566,14 +559,7 @@ FUNC lc3_xt_imdct_post_fft
     .irp l, 0, 1, 2, 3
     l32i.n  a8, a2, 8*\l
     l32i.n  a9, a2, 8*\l + 4
-    l32i.n  a10, a3, 8*\l
-    l32i.n  a11, a3, 8*\l + 4
-    mulsh   a12, a8, a10
-    mulsh   a8, a8, a11
-    mulsh   a11, a9, a11
-    neg     a9, a9
-    mulsh   a9, a9, a10
-    add.n   a12, a12, a11
+    ROT     \l
     add.n   a12, a12, a12
     add.n   a8, a8, a9
     s32i.n  a12, a6, 28 - 8*\l

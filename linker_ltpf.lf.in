@@ -18,12 +18,6 @@ entries:
     ltpf:interpolate_corr_fx (noflash)
     ltpf:interpolate (noflash)
     if LC3_XTENSA_SIMD = y:
-        xt_enc_tns_ltpf:lc3_xt_energy (noflash)
-        xt_enc_tns_ltpf:lc3_xt_resample (noflash)
-        xt_enc_tns_ltpf:lc3_xt_hp50 (noflash)
-        xt_enc_tns_ltpf:lc3_xt_resample_6k4 (noflash)
-        xt_enc_tns_ltpf:lc3_xt_interpolate (noflash)
-        xt_enc_tns_ltpf:lc3_xt_shift_down_s16 (noflash)
-        xt_enc_tns_ltpf:lc3_xt_magnitude_s16 (noflash)
+        xt_enc_ltpf (noflash)
         if LC3_ENCODER_TNS_IN_IRAM = n:
-            xt_enc_tns_ltpf:lc3_xt_correlate (noflash)
+            xt_enc_dot (noflash)

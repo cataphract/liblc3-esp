@@ -23,7 +23,8 @@
 #include "ltpf_neon.h"
 #include "ltpf_arm.h"
 #if LC3_XTENSA_SIMD
-#include "xt_enc_tns_ltpf.h"
+#include "xt_enc_dot.h"
+#include "xt_enc_ltpf.h"
 #include "xt_dec.h"
 #endif
 
@@ -180,6 +181,9 @@ static const int16_t h_96k_12k8_q15[2*120] = {
 #endif /* resample_96k_12k8 */
 
 
+/* Coefficients of the high-pass filter, Q30 */
+enum { HP50_A1 = -2110217691, HP50_A2 = 1037111617, HP50_B1 = -2110535566, HP50_B2 = 1055267782 };
+
 /**
  * High-pass 50Hz filtering, at 12.8 KHz samplerate
  * hp50            Biquad filter state
@@ -191,8 +195,8 @@ LC3_HOT static inline int32_t filter_hp50(
 {
     int32_t yn;
 
-    const int32_t a1 = -2110217691, a2 = 1037111617;
-    const int32_t b1 = -2110535566, b2 = 1055267782;
+    const int32_t a1 = HP50_A1, a2 = HP50_A2;
+    const int32_t b1 = HP50_B1, b2 = HP50_B2;
 
     yn       = (hp50->s1 + (int64_t)xn * b2) >> 30;
     hp50->s1 = (hp50->s2 + (int64_t)xn * b1 - (int64_t)yn * a1);
@@ -510,6 +514,11 @@ LC3_HOT static int argmax_weighted(
     return arg;
 }
 
+/* Phases of the interpolation filter */
+static const int16_t h4_q15[][4] __attribute__((aligned(8))) = {
+    { 6877, 19121,  6877,     0 }, { 3506, 18025, 11000,   220 },
+    { 1300, 15048, 15048,  1300 }, {  220, 11000, 18025,  3506 } };
+
 /**
  * Interpolate from pitch detected value
  * x, n            [-2..-1] Previous, [0..n] Current input
@@ -520,10 +529,6 @@ LC3_HOT static int argmax_weighted(
  */
 LC3_HOT static void interpolate(const int16_t *x, int n, int d, int16_t *y)
 {
-    static const int16_t h4_q15[][4] = {
-        { 6877, 19121,  6877,     0 }, { 3506, 18025, 11000,   220 },
-        { 1300, 15048, 15048,  1300 }, {  220, 11000, 18025,  3506 } };
-
     const int16_t *h = h4_q15[d];
     int16_t x3 = x[-2], x2 = x[-1], x1, x0;
 
@@ -1057,14 +1062,6 @@ static const int32_t *const ltpf_cnum_q31[LC3_NUM_SRATE][4] = {
     [LC3_SRATE_48K] = LTPF_TAB_Q31(ltpf_cnum, 48k),
 };
 
-typedef int32_t __attribute__((may_alias)) ltpf_i32a;
-
-/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
-static inline int32_t ltpf_mulh(int32_t a, int32_t b)
-{
-    return (int32_t)(((int64_t)a * b) >> 32);
-}
-
 /**
  * Synthesis filter template, as synthesize_template(), samples in Q10,
  * coefficients in Q31, the fading gain in Q30.
@@ -1121,14 +1118,14 @@ static inline void synthesize_fx_template(
 
 #pragma GCC unroll 12
             for (int m = 0; m < w; m++)
-                u -= ltpf_mulh(yb[w-1+j-m], c[w-1-m]);
+                u -= lc3_mulh(yb[w-1+j-m], c[w-1-m]);
 
 #pragma GCC unroll 12
             for (int m = 0; m < w-1; m++)
-                u += ltpf_mulh(xb[w-1+j-m], c[2*w-1-m]);
+                u += lc3_mulh(xb[w-1+j-m], c[2*w-1-m]);
 
             int32_t xi = x[j];
-            x[j] = fade ? xi - ltpf_mulh(u << 2, g) : xi - u;
+            x[j] = fade ? xi - lc3_mulh(u << 2, g) : xi - u;
         }
 
         x += w;
@@ -1186,7 +1183,7 @@ void lc3_ltpf_synthesize_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     static const int32_t gden_q31[4] = { 858993459, 751619277, 644245094, 536870912 };
     static const int32_t gnum_q31[4] = { 730144440, 638876385, 547608330, 456340275 };
 
-    ltpf_i32a *ltpf_c = (ltpf_i32a *)ltpf->c, *ltpf_x = (ltpf_i32a *)ltpf->x;
+    lc3_i32a *ltpf_c = (lc3_i32a *)ltpf->c, *ltpf_x = (lc3_i32a *)ltpf->x;
     int nh = lc3_ns(dt, sr) + lc3_nh(dt, sr);
 
     /* --- Filter parameters --- */
@@ -1282,15 +1279,11 @@ bool lc3_ltpf_analyse_fx(
 
     /* --- Resampling to 12.8 KHz, then 6.4 KHz with the 114 previous samples --- */
 
-#if LC3_XTENSA_SIMD
-    /* w, x_6k4 - 114, u and v are aligned on 16 bytes */
-    int16_t *w = (int16_t *)(((uintptr_t)work + 15) & ~(uintptr_t)15) + 8;
+    /* w: the 12.8 KHz signal, nh + 128 values. After it the 6.4 KHz one, 114 + 64 values from x_6k4 - 114 on, and the
+     * interpolated vectors u and v. w, x_6k4 - 114, u and v are aligned for the vector kernels */
+    int16_t *w = (int16_t *)LC3_SIMD_ALIGN(work) + 8;
     int16_t *x_6k4 = w + nh + 128 + 4 + 114;
-    int16_t *u = w + nh + 128 + 4 + 192, *v = u + 128;
-#else
-    int16_t *w = work + 4, *x_6k4 = w + nh + 128 + 116;
-    int16_t *u = w + nh + 128 + 180, *v = u + 128;
-#endif
+    int16_t *u = x_6k4 - 114 + 192, *v = u + 128;
 
     w[-4] = w[-3] = w[-2] = w[-1] = 0;  /* the correlations go by 4 lags, past the last one */
     memcpy(w, ltpf->x_12k8, sizeof(ltpf->x_12k8));
@@ -1314,8 +1307,8 @@ bool lc3_ltpf_analyse_fx(
         data->pitch_index = refine_pitch_fx(x_12k8, n, tc, &pitch);
 
 #if LC3_XTENSA_SIMD
-        xt_ltpf_interpolate(x_12k8, n, 0, u);
-        xt_ltpf_interpolate(x_12k8 - (pitch >> 2), n, pitch & 3, v);
+        lc3_xt_interpolate(x_12k8 - 2, u, n >> 3, h4_q15[0]);
+        lc3_xt_interpolate(x_12k8 - (pitch >> 2) - 2, v, n >> 3, h4_q15[pitch & 3]);
 #else
         interpolate(x_12k8, n, 0, u);
         interpolate(x_12k8 - (pitch >> 2), n, pitch & 3, v);
@@ -1377,9 +1370,21 @@ static void resample_12k8_fx(enum lc3_srate sr,
     x -= w - 1;
 
 #if LC3_XTENSA_SIMD
-    /* the work buffer has room for this after y */
-    int16_t *tmp = (int16_t *)(((uintptr_t)(y + n) + 15) & ~(uintptr_t)15);
-    xt_ltpf_resample_12k8(h, w, log2_p, step, (int64_t *)hp50, x, y, n, tmp);
+    static const int32_t hp50_coef[4] = { HP50_B2, HP50_B1, HP50_A1, HP50_A2 };
+
+    /* the phases, aligned and padded to multiples of 32 coefficients (at most 256 in all), and the output of the
+     * filter: the work buffer has room for both after y */
+    int n32 = (w + 31) >> 5;
+    int16_t *hp = LC3_SIMD_ALIGN(y + n);
+    int32_t *u = (int32_t *)(hp + 256);
+
+    for (int k = 0; k < 1 << log2_p; k++) {
+        memcpy(hp + k * 32*n32, h + k * w, w * sizeof(*hp));
+        memset(hp + k * 32*n32 + w, 0, (32*n32 - w) * sizeof(*hp));
+    }
+
+    lc3_xt_resample(hp, x, n32, u, n, (const int[2]){ step, log2_p });
+    lc3_xt_hp50((int64_t *)hp50, u, y, n, hp50_coef);
 #else
     int hp = 1 << (log2_p - 1), w2 = w >> 1;
 
@@ -1447,24 +1452,30 @@ static void scale_down_fx(int16_t *x, int n, int nbits)
  */
 static void shift_down_fx(int16_t *x, int n, uint32_t t, int nbits)
 {
-#if LC3_XTENSA_SIMD
-    xt_ltpf_shift_down(x, n, t, nbits);
-#else
     int sh = t >> nbits ? 32 - nbits - __builtin_clz(t) : 0;
-    if (sh)
-        for (int i = 0; i < n; i++)
-            x[i] = (x[i] + (1 << (sh - 1))) >> sh;
+    if (!sh)
+        return;
+
+#if LC3_XTENSA_SIMD
+    /* on the aligned blocks that hold x: up to 7 values are shifted on each side */
+    int i0 = ((uintptr_t)x & 15) >> 1;
+    lc3_xt_shift_down_s16(x - i0, (i0 + n + 7) >> 3, sh, (const int16_t[2]){ 1 << (sh - 1), 1 });
+#else
+    for (int i = 0; i < n; i++)
+        x[i] = (x[i] + (1 << (sh - 1))) >> sh;
 #endif
 }
 
 /**
- * Resampling to 6.4 KHz, as resample_6k4()
+ * Resampling to 6.4 KHz, as resample_6k4(), with the taps H6K4_0 (middle), H6K4_1 and H6K4_2
  * return          A value with the highest bit of the largest magnitude
  */
 static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n)
 {
+    enum { H6K4_0 = 18477, H6K4_1 = 15424, H6K4_2 = 8105 };
+
 #if LC3_XTENSA_SIMD
-    static const int16_t c[4] __attribute__((aligned(8))) = { 8105, 15424, 18477 };
+    static const int16_t c[4] __attribute__((aligned(8))) = { H6K4_2, H6K4_1, H6K4_0 };
     lc3_xt_resample_6k4(x - 3, y, (n + 7) >> 3, c);
     return lc3_xt_magnitude_s16(y, n);
 #else
@@ -1472,7 +1483,7 @@ static uint32_t resample_6k4_fx(const int16_t *x, int16_t *y, int n)
     uint32_t t = 0;
 
     for (x--; y < ye; x += 2) {
-        int32_t v = (x[0] * 18477 + (x[-1] + x[1]) * 15424 + (x[-2] + x[2]) * 8105) >> 16;
+        int32_t v = (x[0] * H6K4_0 + (x[-1] + x[1]) * H6K4_1 + (x[-2] + x[2]) * H6K4_2) >> 16;
         *(y++) = v;
         t |= (uint32_t)(v ^ (v << 1));
     }
@@ -1529,8 +1540,11 @@ static __attribute__((noinline)) void correlate_fx(
     const int16_t *a, const int16_t *b, int n, int32_t *y, int nc)
 {
 #if LC3_XTENSA_SIMD
+    /* a aligned, with zeros up to a multiple of 32 */
     int16_t aa[128 + 16] LC3_SIMD_ALIGNED;
-    lc3_xt_correlate(aa, b, xt_ltpf_align(a, aa, n), y, nc, -2);
+    memcpy(aa, a, n * sizeof(*a));
+    memset(aa + n, 0, (-n & 31) * sizeof(*a));
+    lc3_xt_correlate(aa, b, (n + 31) >> 5, y, nc, -2);
 #else
     for ( ; nc > 0; nc -= 4, b -= 4, y += 4)
         correlate_4_fx(a, b, n, y);

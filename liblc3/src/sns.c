@@ -22,7 +22,14 @@
 #include "tables.h"
 #if LC3_XTENSA_SIMD
 #include "xt_enc_bands.h"
+#include "xt_enc_bands_asm.h"
+#include "xt_offset.h"
 #include "xt_dec.h"
+
+AT(struct lc3_xt_sns_params, shift, SNS_SHIFT);
+AT(struct lc3_xt_sns_params, ratio, SNS_RATIO);
+AT(struct lc3_xt_sns_params, tilt, SNS_TILT);
+AT(struct lc3_xt_sns_params, log2, SNS_LOG2);
 #endif
 
 
@@ -959,8 +966,6 @@ static void add_pulse_fx(const int32_t *x, int *y, int n,
 static void dct16_fx(const int32_t *x, int32_t *y, bool inv);
 static int32_t log2_fx(uint64_t v);
 static inline int fx_bitlen64(uint64_t v);
-static inline int32_t fx_mulh(int32_t a, int32_t b);
-static inline uint32_t mulhu32(uint32_t a, uint32_t b);
 static inline int32_t fx_rdiv(int32_t a, int32_t d);
 
 void lc3_sns_analyze_fx(
@@ -1181,7 +1186,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
         expand_bands_fx(eb, nb, e);
     uint32_t s_hi = lc3_xt_sns_smooth(nb < LC3_MAX_BANDS ? e : eb, s);
     int sh = s_hi ? 32 - __builtin_clz(s_hi) : 0;
-    lc3_xt_sns_levels(s, l, &(struct lc3_xt_sns_levels){ sh, sns_ratio_q30[sr], sns_tilt_q24[sr], log2_q24 }, &e_sum);
+    lc3_xt_sns_levels(s, l, &(struct lc3_xt_sns_params){ sh, sns_ratio_q30[sr], sns_tilt_q24[sr], log2_q24 }, &e_sum);
 #else
     uint64_t s[LC3_MAX_BANDS], s_max = 0;
 
@@ -1253,7 +1258,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
 
     /* cf (scf - mean): (16 scf - sum) in Q20, times cf in Q23, rounded to Q16 */
     for (int i = 0; i < 16; i++)
-        scf[i] = (fx_mulh((16 * scf[i] - scf_sum) << 4, cf) + (1 << 6)) >> 7;
+        scf[i] = (lc3_mulh((16 * scf[i] - scf_sum) << 4, cf) + (1 << 6)) >> 7;
 
     /* --- Attack handling --- */
 
@@ -1281,7 +1286,7 @@ static void scale_factors_fx(enum lc3_dt dt, enum lc3_srate sr, int nbytes,
     int32_t fa = dt == LC3_DT_7M5 ? 644245094 : 1073741824;
 
     for (int i = 0; i < 16; i++)
-        scf[i] = (fx_mulh((16 * scf[i] - scf_sum) << 4, fa) + (1 << 6)) >> 7;
+        scf[i] = (lc3_mulh((16 * scf[i] - scf_sum) << 4, fa) + (1 << 6)) >> 7;
 }
 
 /**
@@ -1347,7 +1352,7 @@ static int resolve_codebook_fx(const int32_t *scf, const int32_t (*cb)[8], bool 
 static inline uint32_t resolve_term_fx(int32_t d)
 {
     d <<= 8;
-    return (uint32_t)fx_mulh(d, d);
+    return (uint32_t)lc3_mulh(d, d);
 }
 
 /**
@@ -1408,7 +1413,7 @@ static void quantize_fx(const int32_t *scf, int lfcb_idx, int hfcb_idx,
     uint32_t xs_rcp = xs_sum ? UINT32_MAX / (2 * (uint32_t)xs_sum) + 1 : 0;
 
     for (int i = 0; i < 16; i++) {
-        c[3][i] = (int32_t)mulhu32((uint32_t)(xs[i] * 2 * (6 - 1)), xs_rcp);
+        c[3][i] = (int32_t)lc3_mulhu((uint32_t)(xs[i] * 2 * (6 - 1)), xs_rcp);
         npulses += c[3][i];
         corr    += c[3][i] * xs[i];
         energy  += c[3][i] * c[3][i];
@@ -1585,7 +1590,7 @@ static void band_gains_fx(enum lc3_dt dt, enum lc3_srate sr, const int32_t *scf_
         int n = t >> 19;
         int k = (t >> 13) & 63;
         uint32_t f = (uint32_t)t & 0x1fff;
-        uint32_t v = exp2_q30[k] + mulhu32((exp2_q30[k+1] - exp2_q30[k]) << 6, f << 13);
+        uint32_t v = exp2_q30[k] + lc3_mulhu((exp2_q30[k+1] - exp2_q30[k]) << 6, f << 13);
 
         if (n >= 31 || (n == 30 && v > 2147483520u))
             gq[ib] = 2147483520;
@@ -1667,7 +1672,7 @@ static void dct16_fx(const int32_t *x, int32_t *y, bool inv)
                 uint32_t acc = 0;
 
                 for (int i = 0; i < n; i++)
-                    acc += (uint32_t)fx_mulh(v[i], t[i]);
+                    acc += (uint32_t)lc3_mulh(v[i], t[i]);
 
                 y[(2*j+1) << lev] = ((int32_t)acc + (1 << (sc-1))) >> sc;
             }
@@ -1695,7 +1700,7 @@ static void dct16_fx(const int32_t *x, int32_t *y, bool inv)
                 uint32_t acc = 0;
 
                 for (int j = 0; j < n; j++)
-                    acc += (uint32_t)fx_mulh(w[n-2 + j], t[j*n + i]);
+                    acc += (uint32_t)lc3_mulh(w[n-2 + j], t[j*n + i]);
 
                 int32_t p = a[i];
                 a[i] = p + (int32_t)acc;
@@ -1729,18 +1734,6 @@ static inline int fx_bitlen64(uint64_t v)
 {
     uint32_t hi = (uint32_t)(v >> 32);
     return hi ? 64 - __builtin_clz(hi) : (uint32_t)v ? 32 - __builtin_clz((uint32_t)v) : 0;
-}
-
-/* high 32 bits of a signed 32 x 32 product (one mulh on RV32IM) */
-static inline int32_t fx_mulh(int32_t a, int32_t b)
-{
-    return (int32_t)(((int64_t)a * b) >> 32);
-}
-
-/* high 32 bits of an unsigned 32 x 32 product (one mulhu on RV32IM) */
-static inline uint32_t mulhu32(uint32_t a, uint32_t b)
-{
-    return (uint32_t)(((uint64_t)a * b) >> 32);
 }
 
 /* a / d rounded to nearest, d > 0 */

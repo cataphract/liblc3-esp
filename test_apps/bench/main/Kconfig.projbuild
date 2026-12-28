@@ -1,0 +1,6 @@
+config BENCH_IN_QEMU
+    bool "Leave out the test that QEMU cannot pass"
+    default n
+    help
+        QEMU does not raise the coprocessor exception on which FreeRTOS saves the vector registers of an Xtensa task, so
+        the codec runs without the task that overwrites them.

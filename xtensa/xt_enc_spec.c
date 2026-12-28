@@ -1,9 +1,9 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
 /* Set-up and search code around the kernels of xt_enc_spec.S. */
-#include <stddef.h>
 #include <string.h>
 #include "xt_enc_spec.h"
 #include "xt_enc_spec_asm.h"
+#include "xt_offset.h"
 #include "tables.h"
 #include "tables_fx.h"
 
@@ -16,7 +16,7 @@ struct lc3_xt_quant {
     int pairs[2];           /* pairs in each half of the spectrum */
     const uint8_t *index, (*rows)[4];
     const uint16_t (*bits)[17];
-    int budget;             /* in 1/2048 bit */
+    int budget;             /* in 1/BIT bit */
     int lsb_mode;
     const int32_t *x_end;   /* returned: the end of the last pair in budget, the bits there (minus the budget), */
     int nbits_end;
@@ -32,7 +32,6 @@ struct lc3_xt_put {
     int lsb_mode;
 };
 
-#define AT(s, m, o) _Static_assert(offsetof(s, m) == (o), "offset of " #m)
 AT(struct lc3_xt_quant, gm, QUANT_GM);
 AT(struct lc3_xt_quant, pairs, QUANT_PAIRS0);
 AT(struct lc3_xt_quant, bits, QUANT_BITS);
@@ -50,6 +49,12 @@ AT(lc3_bits_t, accu.n, BITS_ACCU_N);
 AT(lc3_bits_t, buffer.end, BITS_END);
 AT(lc3_bits_t, buffer.p_fw, BITS_P_FW);
 AT(lc3_bits_t, buffer.p_bw, BITS_P_BW);
+AT(struct lc3_xt_level_sum, j, LEVEL_J);
+AT(struct lc3_xt_level_sum, slope, LEVEL_SLOPE);
+_Static_assert(sizeof(lc3_spectrum_bits[0]) == 34, "rows of lc3_spectrum_bits");      /* addressed as 2 (16 + 1) row */
+_Static_assert(sizeof(lc3_spectrum_lows_fx[0]) == 36, "rows of lc3_spectrum_lows_fx");      /* 4 (8 + 1) row */
+_Static_assert(sizeof(lc3_spectrum_rows_fx[0]) == 4, "rows of lc3_spectrum_rows_fx");
+_Static_assert(sizeof(lc3_spectrum_index_fx[0][0]) == INDEX_HALF, "halves of lc3_spectrum_index_fx");
 
 int32_t lc3_xt_quantize(struct lc3_xt_quant *p);   /* returns the bits minus the budget */
 void lc3_xt_put_pairs(lc3_bits_t *bits, struct lc3_xt_put *p);
@@ -78,7 +83,7 @@ uint32_t lc3_xt_block_levels(int32_t *x, int ne, int h, int32_t *e, int32_t *e_s
     for (int i = 0; i < pad; i++)
         x[ne + i] = 0;
 
-    uint32_t x_max = lc3_xt_levels(x, groups, e, log2m, 31 * 197284 - 1578276 - h * 394566, e_sum);
+    uint32_t x_max = lc3_xt_levels(x, groups, e, log2m, 31 * DB_PER_BIT - DB_256 - h * DB_PER_BIT_X2, e_sum);
     *e_sum += (pad >> 2) * (100 << 12);
     for (int i = 0; i < pad >> 2; i++)
         e[(ne >> 2) + i] = INT32_MIN / 2;   /* below any gain: they share a vector with the last blocks */
@@ -109,15 +114,15 @@ int lc3_xt_quantize_nbits(const int32_t *x, int32_t *q, int ne, uint32_t gm, int
 
     struct lc3_xt_quant p = {
         .x = x, .q = q, .gm = gm << 2, .shift = shift, .thr = (int32_t)t, .index = lc3_spectrum_index_fx[high_rate][0],
-        .rows = (const uint8_t (*)[4])lc3_spectrum_rows_fx, .bits = lc3_spectrum_bits, .budget = nbits_budget * 2048, .lsb_mode = lsb_mode };
+        .rows = (const uint8_t (*)[4])lc3_spectrum_rows_fx, .bits = lc3_spectrum_bits, .budget = nbits_budget * BIT, .lsb_mode = lsb_mode };
     split(p.pairs, ne, ns);
 
     int nbits = lc3_xt_quantize(&p) + p.budget;
 
     *n = p.x_end - x;
-    *p_lsb_mode = lsb_mode && p.nbits_end + p.nbits_lsb_end * 2048 > 0;
+    *p_lsb_mode = lsb_mode && p.nbits_end + p.nbits_lsb_end * BIT > 0;
 
-    return (nbits + p.nbits_lsb * 2048 + 2047) / 2048;
+    return (nbits + p.nbits_lsb * BIT + BIT - 1) / BIT;
 }
 
 int lc3_xt_noise(const int32_t *x, uint32_t gm, int gs, int first, int w, int end, int bw_stop, uint64_t *sum)

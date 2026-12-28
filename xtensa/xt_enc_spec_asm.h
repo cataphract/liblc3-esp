@@ -1,7 +1,24 @@
 /* Copyright 2026 cataphract. Added file, not part of upstream liblc3. Licensed under the Apache License, Version 2.0. */
-/* Offsets of the structures that the kernels of xt_enc_spec.S read, checked in xt_enc_spec.c. */
+/* What the kernels of xt_enc_spec.S know of the C code. The offsets and sizes are checked in xt_enc_spec.c. */
 #ifndef LC3_XT_ENC_SPEC_ASM_H
 #define LC3_XT_ENC_SPEC_ASM_H
+
+/* one bit, in the unit of lc3_spectrum_bits */
+#define BIT 2048
+
+/* bytes of lc3_spectrum_index_fx for one half of the spectrum */
+#define INDEX_HALF 256
+
+/* the levels of estimate_gain_fx() in dB, Q16, with the roundings of spec.c: 10 log10(2) up, 20 log10(2) down, 10 log10(256),
+ * and the least that a block counts for */
+#define DB_PER_BIT    197284
+#define DB_PER_BIT_X2 394566
+#define DB_256        1578276
+#define LEVEL_MIN     176947    /* 2.7 */
+
+/* struct lc3_xt_level_sum */
+#define LEVEL_J     0
+#define LEVEL_SLOPE 4
 
 /* struct lc3_xt_quant */
 #define QUANT_X         0

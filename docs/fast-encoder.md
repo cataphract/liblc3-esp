@@ -60,7 +60,7 @@ overflows. It can only disturb the pitch of those frames; the stream stays valid
 
 ## CPU
 
-ESP32-H2 at 96 MHz, `test_apps/h2_bench`, mean cycles per frame (all channels), and instructions per frame from
+ESP32-H2 at 96 MHz, `test_apps/bench`, mean cycles per frame (all channels), and instructions per frame from
 `test/qemu` (mean, worst):
 
 | case | H2 cycles | instructions, mean | worst |
@@ -92,7 +92,7 @@ The LTPF analysis runs in the mono cases only: about 54k instructions of the 16 
 The 8 tests are those at 48 kHz and 96 kbit/s or more, where the streams are identical. Largest item difference from the
 SIG reference encoder (`LC3.exe`) in the others: 0.69 ODG at 8 kHz, 0.61 at 16 kHz, 0.26 at 24 kHz, 0.23 at 32 kHz, 0.13 at 48 kHz.
 
-ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, default placement, no radio: `test_apps/h2_bench` built for the ESP32-C6 with
+ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, default placement, no radio: `test_apps/bench` built for the ESP32-C6 with
 the first second of each recording. Cycles per frame, all channels; the worst frame contains interrupts and cache misses.
 
 | format | mean | worst |

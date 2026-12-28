@@ -1,100 +1,72 @@
 #!/bin/sh
-# Builds test_apps/c6_encode (default options: fast encoder only, its code in internal RAM except LTPF) and
-# test_apps/c6_decode (with the reference paths, as its sdkconfig.defaults says; default and with
-# CONFIG_LC3_DECODER_HOT_IN_IRAM) for the ESP32-C6 (never flashes them) and checks in the symbol table that the
-# per-frame encoder code and tables are in internal RAM (0x4080xxxx to 0x4087xxxx), and the LTPF analysis and the
-# per-frame fast decoder code only with their options: the regression test for the linker*.lf.in files.
-# Then builds test_apps/h2_bench for the ESP32-H2 (default and with all per-frame code in internal RAM) and fails if the
-# library's code in internal RAM or static RAM is more than 2 %, or its flash more than 5 %, above
-# sizes_baseline_idf<version>.json, in these builds, in c6_encode (default and without CONFIG_LC3_ENCODER_LTPF) or in
-# test_apps/xtensa_simd, which it builds for the ESP32-S3 with CONFIG_LC3_XTENSA_SIMD. "--update" writes the measured sizes to
-# that file. Needs an ESP-IDF 5.5.6 or 6.1.1 environment (export.sh sourced), the versions that have a baseline. Run from
-# anywhere:  sh test_apps/build.sh
+# Builds the test apps (never flashes them) with the warnings of the library as errors, and checks
+#   * in the symbol tables, that the code and tables of every frame are in internal RAM or in flash as the options say: the
+#     regression test for the linker*.lf.in files;
+#   * that the library's code in internal RAM or static RAM is not more than 2 %, and its flash not more than 5 %, above
+#     sizes_baseline_idf<version>.json.
+# The builds: c6_encode (encoder only) for the ESP32-C6, default and without CONFIG_LC3_ENCODER_LTPF; c6_decode (with the
+# reference paths) for the ESP32-C6, default and with the decoder in internal RAM; bench for the ESP32-H2, default and with
+# all per-frame code in internal RAM, and for the ESP32-S3.
+#   sh test_apps/build.sh [--update]      --update writes the measured sizes to the baseline
+# Needs an ESP-IDF 5.5.6 or 6.1.1 environment (export.sh sourced), the versions that have a baseline. BUILD_DIR: the
+# directory for the builds, default test_apps/build.
 set -e
-export LC3_WERROR=1   # warnings of the library and of the test apps are errors
+export LC3_WERROR=1
 HERE=$(cd "$(dirname "$0")" && pwd)
-APP="$HERE/c6_encode"
-BUILD="${BUILD_DIR:-$APP/build}"
-rm -f "$BUILD/sdkconfig"   # the sdkconfig lives in the build directory: sdkconfig.defaults always applies
-idf.py -C "$APP" -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" set-target esp32c6
-idf.py -C "$APP" -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" build
-ELF="$BUILD/c6_encode.elf"
-NBUILD="$BUILD-noltpf"   # the same without CONFIG_LC3_ENCODER_LTPF, for its sizes
-rm -f "$NBUILD/sdkconfig"
-idf.py -C "$APP" -B "$NBUILD" -D SDKCONFIG="$NBUILD/sdkconfig" \
-    -D SDKCONFIG_DEFAULTS="$APP/sdkconfig.defaults;$APP/sdkconfig.noltpf" set-target esp32c6
-idf.py -C "$APP" -B "$NBUILD" -D SDKCONFIG="$NBUILD/sdkconfig" \
-    -D SDKCONFIG_DEFAULTS="$APP/sdkconfig.defaults;$APP/sdkconfig.noltpf" build
+OUT="${BUILD_DIR:-$HERE/build}"
+
+# build DIR APP CHIP [NAME]: APP for CHIP in $OUT/DIR, with its sdkconfig.NAME over sdkconfig.defaults. The sdkconfig is in the
+# build directory and made anew, so that these files always apply
+build() {
+    app="$HERE/$2"; dir="$OUT/$1"
+    set -- "$3" -C "$app" -B "$dir" -D SDKCONFIG="$dir/sdkconfig" \
+        -D SDKCONFIG_DEFAULTS="$app/sdkconfig.defaults${4:+;$app/sdkconfig.$4}"
+    chip=$1; shift
+    rm -f "$dir/sdkconfig"
+    idf.py "$@" set-target "$chip"
+    idf.py "$@" build
+}
+
 fail=0
-# some names exist twice (fft is also a function of the float MDCT, which stays in flash): any copy in RAM counts
-for sym in lc3_encode fft lc3_mdct_forward_fx_q4 lc3_spec_encode_fx lc3_spectrum_lows_fx lc3_tns_analyze_fx; do
-    addr=$(riscv32-esp-elf-nm "$ELF" | awk -v s="$sym" '$3 == s && $1 ~ /^408[0-7]/ {print $1; exit}')
-    if [ -n "$addr" ]; then
-        echo "IRAM ok: $sym at $addr"
-    else
-        echo "NOT IN IRAM: $sym"; fail=1
-    fi
-done
+RAM_RISCV='^408[0-7]' FLASH_RISCV='^42'     # addresses on the ESP32-C6 and ESP32-H2
+RAM_S3='^403[7-9a-d]'
+# placed WHERE NM ELF SYMBOL..: each symbol has a copy at an address that matches WHERE. Some names exist twice (fft is also a
+# function of the float MDCT, which stays in flash)
+placed() {
+    where=$1 nm=$2 elf="$OUT/$3"; shift 3
+    for sym; do
+        addr=$("$nm" "$elf" | awk -v s="$sym" -v re="$where" '$3 == s && $1 ~ re {print $1; exit}')
+        if [ -n "$addr" ]; then
+            echo "placement ok: $sym at $addr in $(basename "$elf")"
+        else
+            echo "PLACEMENT WRONG: no $sym at $where in $elf"; fail=1
+        fi
+    done
+}
 
-DAPP="$HERE/c6_decode"
-DBUILD="${BUILD_DIR:+$BUILD_DIR/c6_decode}"
-DBUILD="${DBUILD:-$DAPP/build}"
-rm -f "$DBUILD/sdkconfig"
-idf.py -C "$DAPP" -B "$DBUILD" -D SDKCONFIG="$DBUILD/sdkconfig" set-target esp32c6
-idf.py -C "$DAPP" -B "$DBUILD" -D SDKCONFIG="$DBUILD/sdkconfig" build
-idf.py -C "$DAPP" -B "$DBUILD-iram" -D SDKCONFIG="$DBUILD-iram/sdkconfig" \
-    -D SDKCONFIG_DEFAULTS="$DAPP/sdkconfig.defaults;$DAPP/sdkconfig.iram" set-target esp32c6
-idf.py -C "$DAPP" -B "$DBUILD-iram" -D SDKCONFIG="$DBUILD-iram/sdkconfig" \
-    -D SDKCONFIG_DEFAULTS="$DAPP/sdkconfig.defaults;$DAPP/sdkconfig.iram" build
-for sym in lc3_spec_decode_fx lc3_mdct_inverse_fx lc3_ltpf_synthesize_fx; do
-    flash=$(riscv32-esp-elf-nm "$DBUILD/c6_decode.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^42/ {print $1; exit}')
-    iram=$(riscv32-esp-elf-nm "$DBUILD-iram/c6_decode.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^408[0-7]/ {print $1; exit}')
-    if [ -n "$flash" ] && [ -n "$iram" ]; then
-        echo "decoder placement ok: $sym in flash at $flash by default, in IRAM at $iram with the option"
-    else
-        echo "DECODER PLACEMENT WRONG: $sym (default: ${flash:-not in flash}, option: ${iram:-not in IRAM})"; fail=1
-    fi
-done
-[ $fail -eq 0 ] || exit 1
+build c6_encode c6_encode esp32c6
+build c6_encode-noltpf c6_encode esp32c6 noltpf
+build c6_decode c6_decode esp32c6
+build c6_decode-iram c6_decode esp32c6 iram
+build bench-h2 bench esp32h2
+build bench-h2-iram bench esp32h2 iram
+build bench-s3 bench esp32s3
 
-HAPP="$HERE/h2_bench"
-HBUILD="${BUILD_DIR:+$BUILD_DIR/h2_bench}"
-HBUILD="${HBUILD:-$HAPP/build}"
-rm -f "$HBUILD/sdkconfig" "$HBUILD-iram/sdkconfig"
-idf.py -C "$HAPP" -B "$HBUILD" -D SDKCONFIG="$HBUILD/sdkconfig" set-target esp32h2
-idf.py -C "$HAPP" -B "$HBUILD" -D SDKCONFIG="$HBUILD/sdkconfig" build
-idf.py -C "$HAPP" -B "$HBUILD-iram" -D SDKCONFIG="$HBUILD-iram/sdkconfig" \
-    -D SDKCONFIG_DEFAULTS="$HAPP/sdkconfig.defaults;$HAPP/sdkconfig.iram" set-target esp32h2
-idf.py -C "$HAPP" -B "$HBUILD-iram" -D SDKCONFIG="$HBUILD-iram/sdkconfig" \
-    -D SDKCONFIG_DEFAULTS="$HAPP/sdkconfig.defaults;$HAPP/sdkconfig.iram" build
-for sym in lc3_ltpf_analyse_fx correlate_fx detect_pitch_fx; do
-    flash=$(riscv32-esp-elf-nm "$HBUILD/h2_bench.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^42/ {print $1; exit}')
-    iram=$(riscv32-esp-elf-nm "$HBUILD-iram/h2_bench.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^408[0-7]/ {print $1; exit}')
-    if [ -n "$flash" ] && [ -n "$iram" ]; then
-        echo "LTPF placement ok: $sym in flash at $flash by default, in IRAM at $iram with the option"
-    else
-        echo "LTPF PLACEMENT WRONG: $sym (default: ${flash:-not in flash}, option: ${iram:-not in IRAM})"; fail=1
-    fi
-done
-[ $fail -eq 0 ] || exit 1
-SAPP="$HERE/xtensa_simd"
-SBUILD="${BUILD_DIR:+$BUILD_DIR/xtensa_simd}"
-SBUILD="${SBUILD:-$SAPP/build}"
-rm -f "$SBUILD/sdkconfig"
-idf.py -C "$SAPP" -B "$SBUILD" -D SDKCONFIG="$SBUILD/sdkconfig" set-target esp32s3
-idf.py -C "$SAPP" -B "$SBUILD" -D SDKCONFIG="$SBUILD/sdkconfig" build
-for sym in lc3_xt_fft5 lc3_xt_quantize_nbits lc3_xt_correlate lc3_xt_dct16; do
-    iram=$(xtensa-esp32s3-elf-nm "$SBUILD/xtensa_simd.elf" | awk -v s="$sym" '$3 == s && $1 ~ /^403[7-9a-f]/ {print $1; exit}')
-    if [ -n "$iram" ]; then
-        echo "Xtensa placement ok: $sym in IRAM at $iram"
-    else
-        echo "XTENSA PLACEMENT WRONG: $sym not in IRAM"; fail=1
-    fi
-done
-[ $fail -eq 0 ] || exit 1
-python "$HERE/sizes.py" c6_encode="$BUILD/c6_encode.map" \
-    c6_encode_noltpf="$NBUILD/c6_encode.map" h2_bench="$HBUILD/h2_bench.map" \
-    h2_bench_iram="$HBUILD-iram/h2_bench.map" \
-    xtensa_simd="$SBUILD/xtensa_simd.map" > "$BUILD/sizes.json"
-python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline_idf$ESP_IDF_VERSION.json" "$BUILD/sizes.json" "$@"
+NM=riscv32-esp-elf-nm
+placed "$RAM_RISCV" $NM c6_encode/c6_encode.elf \
+    lc3_encode fft lc3_mdct_forward_fx_q4 lc3_spec_encode_fx lc3_spectrum_lows_fx lc3_tns_analyze_fx
+DECODER="lc3_spec_decode_fx lc3_mdct_inverse_fx lc3_ltpf_synthesize_fx"
+placed "$FLASH_RISCV" $NM c6_decode/c6_decode.elf $DECODER
+placed "$RAM_RISCV" $NM c6_decode-iram/c6_decode.elf $DECODER
+LTPF="lc3_ltpf_analyse_fx correlate_fx detect_pitch_fx"
+placed "$FLASH_RISCV" $NM bench-h2/bench.elf $LTPF
+placed "$RAM_RISCV" $NM bench-h2-iram/bench.elf $LTPF
+placed "$RAM_S3" xtensa-esp32s3-elf-nm bench-s3/bench.elf \
+    lc3_xt_fft5 lc3_xt_quantize_nbits lc3_xt_dct16 lc3_xt_attdet_energy lc3_xt_tns_autocorr lc3_xt_lattice_4 lc3_xt_correlate
+[ $fail -eq 0 ]
+
+python "$HERE/sizes.py" c6_encode="$OUT/c6_encode/c6_encode.map" c6_encode_noltpf="$OUT/c6_encode-noltpf/c6_encode.map" \
+    bench_h2="$OUT/bench-h2/bench.map" bench_h2_iram="$OUT/bench-h2-iram/bench.map" bench_s3="$OUT/bench-s3/bench.map" \
+    > "$OUT/sizes.json"
+python "$HERE/../test/bench_check.py" "$HERE/sizes_baseline_idf$ESP_IDF_VERSION.json" "$OUT/sizes.json" "$@"
 echo "RESULT: PASS"
