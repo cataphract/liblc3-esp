@@ -1,0 +1,2 @@
+# the float code of liblc3, for comparison
+CONFIG_LC3_REFERENCE_PATHS=y

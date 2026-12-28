@@ -1,7 +1,7 @@
 # Contributing
 
 Bug reports and patches are welcome. Before a pull request run `sh test/run.sh` and, with ESP-IDF 5.5.6 or 6.1.1 loaded,
-`sh test_apps/build.sh`. Compiler warnings are errors in these scripts and in CI (`WERROR= sh test/run.sh` turns that
+`python test_apps/bench/bench.py check CHIP` for esp32c3, esp32c6, esp32h2 and esp32s3. Compiler warnings are errors in these scripts and in CI (`WERROR= sh test/run.sh` turns that
 off for the host tests, for a compiler with new warnings). Keep changes to files under `liblc3/` small and say in the description which upstream
 hunks you touch. Fixes that belong to upstream liblc3 should also go to google/liblc3.
 
@@ -22,7 +22,7 @@ The fetch stores liblc3's tags as `upstream/vX.Y.Z`; plain `vX.Y.Z` tags are rel
 Resolve conflicts using the list of modified upstream files in NOTICE. Then:
 
 1. Set `UPSTREAM_BASE` in `test/run.sh` to the full commit hash of the release.
-2. `sh test/run.sh` and `sh test_apps/build.sh` must both pass. Fix the `linker*.lf.in` files if upstream renamed a function.
+2. `sh test/run.sh` and `test_apps/bench/bench.py check` of every chip must pass. Fix the `linker*.lf.in` files if upstream renamed a function.
 3. Update the base commit and the modified files in NOTICE, and the base version in README.md and AGENTS.md. Name the new
    base in the CHANGELOG.md entry of the next release.
 

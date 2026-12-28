@@ -61,26 +61,26 @@ overflows. It can only disturb the pitch of those frames; the stream stays valid
 ## CPU
 
 ESP32-H2 at 96 MHz, `test_apps/bench`, mean cycles per frame (all channels), and instructions per frame from
-`test/qemu` (mean, worst):
+the emulated ESP32-C3 (mean, worst; [benchmarks.md](benchmarks.md)):
 
 | case | H2 cycles | instructions, mean | worst |
 | --- | --- | --- | --- |
-| 48 kHz stereo music, 10 ms, 120 B | 355k | 301k | 358k |
-| 48 kHz stereo speech, 10 ms, 120 B | 360k | 305k | 367k |
-| 48 kHz stereo music, 7.5 ms, 90 B | 288k | 244k | 293k |
-| 32 kHz mono music, 10 ms, 80 B | | 174k | 210k |
-| 24 kHz mono speech, 10 ms, 60 B | | 154k | 177k |
-| 16 kHz mono speech, 10 ms, 40 B | 148k | 126k | 144k |
-| 8 kHz mono speech, 10 ms, 30 B | | 100k | 113k |
+| 48 kHz stereo music, 10 ms, 120 B | 355k | 302k | 359k |
+| 48 kHz stereo speech, 10 ms, 120 B | 360k | 306k | 368k |
+| 48 kHz stereo music, 7.5 ms, 90 B | 288k | 244k | 294k |
+| 32 kHz mono music, 10 ms, 80 B | | 175k | 211k |
+| 24 kHz mono speech, 10 ms, 60 B | | 155k | 178k |
+| 16 kHz mono speech, 10 ms, 40 B | 148k | 127k | 145k |
+| 8 kHz mono speech, 10 ms, 30 B | | 101k | 113k |
 
 The LTPF analysis runs in the mono cases only: about 54k instructions of the 16 kHz case.
 
-`CONFIG_LC3_ENCODER_LTPF=n` leaves the analysis out (the `_noltpf` cases of the benchmarks):
+`CONFIG_LC3_ENCODER_LTPF=n` leaves the analysis out (the variant `noltpf` of the benchmarks):
 
 | | with LTPF | without |
 | --- | --- | --- |
-| instructions per frame, 48 kHz stereo music, 120 B | 301k | 301k |
-| instructions per frame, mono at 32, 24, 16, 8 kHz | 174k, 154k, 126k, 100k | 113k, 94k, 72k, 52k |
+| instructions per frame, 48 kHz stereo music, 120 B | 302k | 301k |
+| instructions per frame, mono at 32, 24, 16, 8 kHz | 175k, 155k, 127k, 101k | 114k, 94k, 72k, 52k |
 | H2 cycles per frame, 48 kHz stereo music, 120 B | 355k | 354k |
 | H2 cycles per frame, 16 kHz mono speech | 148k | 86k |
 | code in internal RAM (default placement; with LTPF in internal RAM 22.8 kB) | 19.4 kB | 19.2 kB |

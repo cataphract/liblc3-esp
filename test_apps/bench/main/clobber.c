@@ -9,6 +9,18 @@ static void clobber(void *arg);
 static volatile bool stop;
 static struct clobber_result result;
 
+bool clobber_registers_saved(void)
+{
+    static uint32_t in[4] __attribute__((aligned(16))) = { 1, 2, 3, 4 }, out[4] __attribute__((aligned(16)));
+    uint32_t *p = in, *q = out;
+    clobber_start();
+    TickType_t end = xTaskGetTickCount() + 3;
+    __asm__ volatile ("ee.vld.128.ip q5, %0, 0\n" : "+a"(p) : : "memory");
+    while (xTaskGetTickCount() < end);
+    __asm__ volatile ("ee.vst.128.ip q5, %0, 0\n" : "+a"(q) : : "memory");
+    return clobber_stop().damaged == 0 && memcmp(in, out, sizeof(in)) == 0;
+}
+
 void clobber_start(void)
 {
     stop = false;

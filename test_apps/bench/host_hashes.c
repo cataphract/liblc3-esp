@@ -1,5 +1,5 @@
 /* Prints the hashes that the app must print, from the C code of the codec on this machine: "name hash" for the recordings
- * in the directory argv[1], "rate-duration hash" for the synthetic signals. ../bench.py builds and runs it. */
+ * in the directory argv[1], "rate-duration hash" for the synthetic signals. bench.py builds and runs it. */
 #include <stdio.h>
 #include <stdlib.h>
 #include "main/cases.h"

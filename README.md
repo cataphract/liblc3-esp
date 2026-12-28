@@ -7,7 +7,7 @@ as an ESP-IDF component, with a fast integer encoder and decoder:
   float code of liblc3 is many times slower there.
 * On the ESP32-S3, which has an FPU, they are still faster than the float code,
   and assembly kernels for its vector instructions, on by default, make them
-  faster again: 48 kHz stereo encoding takes 8 % of one core, instead of 45 %
+  faster again: 48 kHz stereo encoding takes 8 % of one core, instead of 48 %
   for the float code ([figures](#esp32-s3)).
 
 Verified on these three chips; others are untested. The upstream tree is under
@@ -127,12 +127,12 @@ code with `CONFIG_LC3_XTENSA_SIMD` off; the vector kernels give the same output 
 
 | case | float code (FPU) | integer C code | vector kernels (default) |
 | --- | --- | --- | --- |
-| encode 48 kHz stereo music, 10 ms, 120 B | 44.5 % | 17.9 % | 8.2 % |
-| encode 48 kHz stereo music, 7.5 ms, 90 B | 49.0 % | 19.1 % | 9.1 % |
-| encode 16 kHz mono speech, 10 ms, 40 B | 15.6 % | 7.4 % | 2.9 % |
-| decode 48 kHz stereo music, 10 ms, 120 B | 11.5 % | 10.0 % | 6.8 % |
-| decode 48 kHz stereo music, 7.5 ms, 90 B | 12.1 % | 10.5 % | 6.8 % |
-| decode 16 kHz mono speech, 10 ms, 40 B | 2.8 % | 2.3 % | 1.6 % |
+| encode 48 kHz stereo music, 10 ms, 120 B | 48.2 % | 18.0 % | 8.3 % |
+| encode 48 kHz stereo music, 7.5 ms, 90 B | 53.2 % | 19.2 % | 9.2 % |
+| encode 16 kHz mono speech, 10 ms, 40 B | 17.3 % | 7.3 % | 2.9 % |
+| decode 48 kHz stereo music, 10 ms, 120 B | 11.0 % | 10.0 % | 7.0 % |
+| decode 48 kHz stereo music, 7.5 ms, 90 B | 11.5 % | 10.5 % | 7.1 % |
+| decode 16 kHz mono speech, 10 ms, 40 B | 2.6 % | 2.4 % | 1.6 % |
 
 The float code and the decoders ran from flash, the integer encoder from internal RAM. Cycles, memory cost and how the
 kernels work: [docs/xtensa-simd.md](docs/xtensa-simd.md).
@@ -191,7 +191,7 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | `CONFIG_LC3_ENCODER_TNS_IN_IRAM` | as above | TNS of the encoder in internal RAM, +2.2 kB (`linker_tns.lf.in`) |
 | `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` | n | pitch analysis of the encoder in internal RAM, +3.4 kB; of use below 110 bytes (10 ms) or 83 bytes (7.5 ms) at 48 kHz and at lower rates (`linker_ltpf.lf.in`) |
 | `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +12.6 kB (`linker_dec.lf.in`) |
-| `CONFIG_LC3_XTENSA_SIMD` | y on the ESP32-S3, absent elsewhere | assembly kernels for Espressif's Xtensa vector instructions: same output, about half the encoder time and a third off the decoder's, for 7.6 kB more internal RAM and 8.4 kB more flash |
+| `CONFIG_LC3_XTENSA_SIMD` | y on the ESP32-S3, absent elsewhere | assembly kernels for Espressif's Xtensa vector instructions: same output, about 54 % off the encoder's time and 30 % off the decoder's at 48 kHz, for 7.4 kB more internal RAM and 8.1 kB more flash |
 
 The sizes of the `IN_IRAM` options are those of the ESP32-C6.
 
@@ -217,8 +217,9 @@ Timings for 7.5 ms frames and the worst frame:
 ```
 sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
                         # with upstream, and test/noref.sh (build without the float paths)
-sh test_apps/build.sh   # ESP-IDF 5.5.6 or 6.1.1: test apps for the ESP32-C6, H2 and S3, IRAM placement and size limits
-sh test_apps/bench_qemu.sh   # the same ESP-IDF, with qemu-xtensa: output and instruction counts on an emulated ESP32-S3
+python test_apps/bench/bench.py check CHIP        # ESP-IDF 5.5.6 or 6.1.1; esp32c3, esp32c6, esp32h2, esp32s3: builds, code
+                                                  # placement, memory; output and instructions in QEMU (C3, S3)
+python test_apps/bench/bench.py board CHIP PORT   # output, cycles and memory on a board, which it flashes
 ```
 
 The perceptual evaluation is separate: `sh test/perceptual/run.sh` (needs only docker, not part of CI), see

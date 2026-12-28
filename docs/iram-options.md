@@ -1,7 +1,7 @@
 # IRAM options: cost and gain
 
 ESP32-C6 at 160 MHz, ESP-IDF 5.5.6, `-O2`, no float paths, no radio traffic. RAM: static internal RAM of `liblc3.a`
-(`test_apps/sizes.py`). CPU: mean / worst frame of all channels, % of the frame duration, from `test_apps/bench` built
+(`test_apps/bench/bench.py`). CPU: mean / worst frame of all channels, % of the frame duration, from `test_apps/bench` built
 for the ESP32-C6 with the first second of each recording.
 
 | option | internal RAM | 48 kHz stereo music 120 B, 10 ms | 48 kHz stereo music 90 B, 7.5 ms | 16 kHz mono speech 40 B, 10 ms |

@@ -1,0 +1,8 @@
+{
+ "default": {"iram": 19268, "ram": 10205, "flash": 97401},
+ "iram": {"iram": 35232, "ram": 10205, "flash": 97443},
+ "noltpf": {"iram": 19036, "ram": 10205, "flash": 91953},
+ "encoder": {"iram": 19268, "ram": 10201, "flash": 79701},
+ "decoder": {"iram": 0, "ram": 116, "flash": 63528},
+ "float": {"iram": 19734, "ram": 10749, "flash": 146807}
+}

@@ -62,7 +62,7 @@ foreach(opt REFERENCE_PATHS ENCODER DECODER ENCODER_LTPF XTENSA_SIMD)
     endif()
 endforeach()
 
-# LC3_WERROR in the environment (set by test_apps/build.sh): warnings are errors. ESP-IDF exempts some, named here.
+# LC3_WERROR in the environment (set by test_apps/bench/bench.py): warnings are errors. ESP-IDF exempts some, named here.
 if(DEFINED ENV{LC3_WERROR})
     set(lc3_warnings -Wall -Wextra -Werror -Werror=extra -Werror=unused-function -Werror=unused-variable
         -Werror=unused-but-set-variable -Werror=deprecated-declarations)

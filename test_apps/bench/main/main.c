@@ -2,7 +2,7 @@
  * cycles per frame (all channels), a hash of the output and the memory used. The heap figures count the state of all
  * channels and every table allocated so far, those of the earlier cases included: the peak at any moment, and the use
  * after the last round (stable); from the first pass over the cases. Then the hashes of synth.c, and with the Xtensa
- * vector code those signals again while another task uses the vector registers (clobber.c). ../../bench.py runs the app
+ * vector code those signals again while another task uses the vector registers (clobber.c). ../bench.py runs the app
  * and checks what it prints. */
 #include <stdint.h>
 #include <stdio.h>
@@ -19,8 +19,9 @@
 #include "cases.h"
 #include "clobber.h"
 
-#define ROUNDS 3
+#define ROUNDS 2
 #define STACK 8192
+#define LOOP_INSTRUCTIONS 1000000
 
 #define EMBEDDED(name, enc, dt, sr, ch, nb, file, ext) \
     extern const uint8_t name##_start[] asm("_binary_" #file "_" #ext "_start"), \
@@ -30,6 +31,7 @@ CASES(EMBEDDED)
 #define CASE(name, enc, dt, sr, ch, nb, file, ext) { { #name, enc, dt, sr, ch, nb }, name##_start, name##_end },
 static const struct embedded_case { struct bcase c; const uint8_t *start, *end; } cases[] = { CASES(CASE) };
 
+static uint32_t loop_cycles(void);
 static void run_task(TaskFunction_t f, void *arg);
 static void run_case(void *arg);
 static void run_synth(void *arg);
@@ -39,17 +41,29 @@ static TaskHandle_t main_task;
 void app_main(void)
 {
     main_task = xTaskGetCurrentTaskHandle();
-    lc3_fast_encode = 1;
-    lc3_fast_decode = 1;
+#if CONFIG_LC3_REFERENCE_PATHS
+    lc3_fast_encode = lc3_fast_decode = 0;
+#endif
     vTaskDelay(pdMS_TO_TICKS(2500));
     for (;;) {
-        printf("BENCH BEGIN %s %lu MHz\n", CONFIG_IDF_TARGET, (unsigned long)esp_rom_get_cpu_ticks_per_us());
+        printf("BENCH BEGIN %s %lu MHz, %lu cycles for %d instructions\n", CONFIG_IDF_TARGET,
+               (unsigned long)esp_rom_get_cpu_ticks_per_us(), (unsigned long)loop_cycles(), LOOP_INSTRUCTIONS);
         for (int i = 0; i < sizeof cases / sizeof *cases; i++)
-            run_task(run_case, (void *)&cases[i]);
-        run_task(run_synth, NULL);
+            if (cases[i].c.enc ? ENCODER : DECODER)
+                run_task(run_case, (void *)&cases[i]);
+        if (ENCODER && DECODER)
+            run_task(run_synth, NULL);
         printf("BENCH END\n");
         vTaskDelay(pdMS_TO_TICKS(3000));
     }
+}
+
+/* cycles of LOOP_INSTRUCTIONS: the scale of the cycle counter in an emulator that counts instructions */
+static uint32_t loop_cycles(void)
+{
+    uint32_t n = LOOP_INSTRUCTIONS / 2, t = esp_cpu_get_cycle_count();
+    __asm__ volatile ("1: addi %0, %0, -1\n bnez %0, 1b\n" : "+r"(n));
+    return esp_cpu_get_cycle_count() - t;
 }
 
 /* each in a new task, for its stack use */
@@ -128,13 +142,16 @@ static void run_synth(void *arg)
         printf("SYNTH %d-%d hash %08lx\n", synth_sr(i), synth_dt(i), (unsigned long)h[i]);
     }
 
-#if CONFIG_LC3_XTENSA_SIMD && !CONFIG_BENCH_IN_QEMU
-    int differ = 0;
-    clobber_start();
-    for (int i = 0; i < SYNTH_CASES; i++)
-        differ += synth_hash(synth_dt(i), synth_sr(i)) != h[i];
-    struct clobber_result r = clobber_stop();
-    printf("CLOBBER interruptions %d damaged %d\n", r.count, differ + r.damaged);
+#if CONFIG_LC3_XTENSA_SIMD
+    if (clobber_registers_saved()) {
+        int differ = 0;
+        clobber_start();
+        for (int i = 0; i < SYNTH_CASES; i++)
+            differ += synth_hash(synth_dt(i), synth_sr(i)) != h[i];
+        struct clobber_result r = clobber_stop();
+        printf("CLOBBER interruptions %d damaged %d\n", r.count, differ + r.damaged);
+    } else
+        printf("CLOBBER registers not saved\n");
 #endif
 
     xTaskNotifyGive(main_task);

@@ -7,29 +7,29 @@ are different ones. The output is bit for bit that of the C code, so the quality
 
 ## Speed
 
-ESP32-S3, cycles per frame, all channels, 240 MHz, without radio traffic; default placement (encoder in internal RAM but for its
-LTPF, decoder in flash). "C" is the same code with the option off and every per-frame encoder function in internal RAM.
-Float is the original liblc3 code on the FPU.
+ESP32-S3, mean cycles per frame, all channels, 240 MHz, without radio traffic (`test_apps/bench`); default placement (encoder in
+internal RAM but for its LTPF, decoder in flash) and flash mode (DIO). "C" is the same code with the option off. Float is
+the original liblc3 code on the FPU, in flash.
 
 | case | float | C | kernels | against C | one core |
 | --- | --- | --- | --- | --- | --- |
-| encode 48 kHz stereo music, 10 ms, 120 B | 1069k | 430k | 197k | -54 % | 8.2 % |
-| encode 48 kHz stereo speech, 10 ms, 120 B | 1084k | 435k | 200k | -54 % | 8.4 % |
-| encode 48 kHz stereo music, 7.5 ms, 90 B | 882k | 344k | 164k | -52 % | 9.1 % |
-| encode 16 kHz mono speech, 10 ms, 40 B | 375k | 178k | 69k | -61 % | 2.9 % |
-| decode 48 kHz stereo music, 10 ms, 120 B | 275k | 239k | 164k | -32 % | 6.8 % |
-| decode 48 kHz stereo speech, 10 ms, 100 B | 464k | 322k | 214k | -34 % | 8.9 % |
-| decode 48 kHz stereo music, 7.5 ms, 90 B | 217k | 189k | 123k | -35 % | 6.8 % |
-| decode 16 kHz mono speech, 10 ms, 40 B | 66k | 56k | 38k | -34 % | 1.6 % |
+| encode 48 kHz stereo music, 10 ms, 120 B | 1156k | 431k | 199k | -54 % | 8.3 % |
+| encode 48 kHz stereo speech, 10 ms, 120 B | 1175k | 437k | 202k | -54 % | 8.4 % |
+| encode 48 kHz stereo music, 7.5 ms, 90 B | 958k | 346k | 166k | -52 % | 9.2 % |
+| encode 16 kHz mono speech, 10 ms, 40 B | 415k | 176k | 69k | -61 % | 2.9 % |
+| decode 48 kHz stereo music, 10 ms, 120 B | 265k | 240k | 167k | -30 % | 7.0 % |
+| decode 48 kHz stereo speech, 10 ms, 100 B | 452k | 322k | 216k | -33 % | 9.0 % |
+| decode 48 kHz stereo music, 7.5 ms, 90 B | 208k | 190k | 127k | -33 % | 7.1 % |
+| decode 16 kHz mono speech, 10 ms, 40 B | 64k | 57k | 39k | -31 % | 1.6 % |
 
-The decoder runs from flash, so its figures move by several percent with the addresses the linker gives the code.
+Code in flash moves by several percent with the addresses that the linker gives it.
 
-With `CONFIG_LC3_ENCODER_HOT_IN_IRAM` off, 48 kHz stereo encoding takes 480k to 495k cycles at 10 ms: the kernels, too, need the
+With `CONFIG_LC3_ENCODER_HOT_IN_IRAM` off, 48 kHz stereo encoding takes 739k to 758k cycles at 10 ms: the kernels, too, need the
 internal RAM.
 
 ## Memory
 
-Against the C code, default options: 7.6 kB more internal RAM for code, 8.4 kB more flash, static RAM unchanged. Heap: 128 to
+Against the C code, default options: 7.4 kB more internal RAM for code, 8.1 kB more flash, static RAM unchanged. Heap: 128 to
 336 bytes more per case. Stack: 416 bytes less in the decoder, 48 to 64 less in the encoder.
 
 ## How it works
@@ -43,13 +43,9 @@ The vector registers belong to a coprocessor that ESP-IDF saves per task. Do not
 
 ## Tests
 
-`test_apps/bench` codes recordings, and synthetic signals at every rate and frame duration with lost, damaged and random
-frames. `test_apps/bench.py` runs it and compares the output with that of the C code on the host:
-
-* in Espressif's QEMU, in CI. The instructions per frame and the heap are judged too. QEMU does not model the cycles, and does
-  not save the vector registers when tasks switch.
-* on a board, for the cycles, and with a second task that overwrites the vector registers during the synthetic signals.
-  Run it after a change to the kernels.
+[benchmarks.md](benchmarks.md): in QEMU, in CI, the output of `test_apps/bench` with the kernels is compared with that of the C
+code on the host. A board is needed for the cycles, and for the test in which a second task overwrites the vector registers.
+Run it after a change to the kernels.
 
 These signals run 94 % of the instructions of the assembly. Most of the others are for magnitudes that no signal here reaches,
 as a peak of 31 bits after the TNS filter of the decoder.
