@@ -171,8 +171,8 @@ ESP32-S3 at 240 MHz, decoder:
 
 (a) With the settings of Espressif's own test: 32 kB instruction cache, 64 kB data cache, QIO flash. Ours takes 8.1 % and 2.8 %
 (encoder), 6.8 % and 1.5 % (decoder) with them. The README of `esp_audio_codec` gives 46.57 % for the encoder at 48 kHz
-stereo, a figure unchanged since version 2.3.0; on our board versions 2.3.0 to 2.5.0 take 37 to 38 %, at a lower
-quality than 2.7.0.
+stereo, a figure unchanged since version 2.3.0; on our board versions 2.3.0 to 2.5.0 take 37 to 38 %. The
+quality of 2.5.0, the one of these that was scored, is lower than that of 2.7.0.
 
 ESP32-C6 at 160 MHz, encoder:
 
