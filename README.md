@@ -1,12 +1,17 @@
 # liblc3-esp
 
 [liblc3](https://github.com/google/liblc3) (LC3 / LC3 Plus codec, Apache-2.0)
-as an ESP-IDF component, with a fast integer encoder and decoder for chips
-without an FPU, and optional kernels for the vector instructions of the
-ESP32-S3 ([docs/xtensa-simd.md](docs/xtensa-simd.md)). Verified on the
-ESP32-C6, ESP32-H2 and ESP32-S3; other chips are untested. The
-upstream tree is under `liblc3/` (base v1.1.3, `96a3af0`); our changes are
-listed in [NOTICE](NOTICE).
+as an ESP-IDF component, with a fast integer encoder and decoder:
+
+* On chips without an FPU (ESP32-C6, ESP32-H2) they make LC3 practical: the
+  float code of liblc3 is many times slower there.
+* On the ESP32-S3, which has an FPU, they are still faster than the float code,
+  and assembly kernels for its vector instructions, on by default, make them
+  faster again: 48 kHz stereo encoding takes 8 % of one core, instead of 45 %
+  for the float code ([figures](#esp32-s3)).
+
+Verified on these three chips; others are untested. The upstream tree is under
+`liblc3/` (base v1.1.3, `96a3af0`); our changes are listed in [NOTICE](NOTICE).
 
 ## Use
 
@@ -113,7 +118,26 @@ runs it in a docker image, which is the only requirement; it is not part of `tes
 validation, corpus and the results: [docs/quality-eval.md](docs/quality-eval.md); how to run it:
 [test/perceptual/README.md](test/perceptual/README.md).
 
-## Performance and comparison with esp_audio_codec
+## Performance
+
+### ESP32-S3
+
+Share of one core at 240 MHz, mean over the frames, all channels, ESP-IDF 5.5.6, no radio. The integer C code is the fast
+code with `CONFIG_LC3_XTENSA_SIMD` off; the vector kernels give the same output bit for bit.
+
+| case | float code (FPU) | integer C code | vector kernels (default) |
+| --- | --- | --- | --- |
+| encode 48 kHz stereo music, 10 ms, 120 B | 44.5 % | 17.9 % | 8.2 % |
+| encode 48 kHz stereo music, 7.5 ms, 90 B | 49.0 % | 19.1 % | 9.1 % |
+| encode 16 kHz mono speech, 10 ms, 40 B | 15.6 % | 7.4 % | 2.9 % |
+| decode 48 kHz stereo music, 10 ms, 120 B | 11.5 % | 10.0 % | 6.8 % |
+| decode 48 kHz stereo music, 7.5 ms, 90 B | 12.1 % | 10.5 % | 6.8 % |
+| decode 16 kHz mono speech, 10 ms, 40 B | 2.8 % | 2.3 % | 1.6 % |
+
+The float code and the decoders ran from flash, the integer encoder from internal RAM. Cycles, memory cost and how the
+kernels work: [docs/xtensa-simd.md](docs/xtensa-simd.md).
+
+### ESP32-C6, and comparison with esp_audio_codec
 
 Espressif has a binary-only `esp_audio_codec` 2.7.0 against which this
 component was compared, in both placements of our per-frame code
@@ -167,6 +191,9 @@ placed in IRAM is stored in flash too, so the placement does not change it.
 | `CONFIG_LC3_ENCODER_TNS_IN_IRAM` | as above | TNS of the encoder in internal RAM, +2.2 kB (`linker_tns.lf.in`) |
 | `CONFIG_LC3_ENCODER_LTPF_IN_IRAM` | n | pitch analysis of the encoder in internal RAM, +3.4 kB; of use below 110 bytes (10 ms) or 83 bytes (7.5 ms) at 48 kHz and at lower rates (`linker_ltpf.lf.in`) |
 | `CONFIG_LC3_DECODER_HOT_IN_IRAM` | n | per-frame fast decoder code in internal RAM, +12.6 kB (`linker_dec.lf.in`) |
+| `CONFIG_LC3_XTENSA_SIMD` | y on the ESP32-S3, absent elsewhere | assembly kernels for Espressif's Xtensa vector instructions: same output, about half the encoder time and a third off the decoder's, for 7.6 kB more internal RAM and 8.4 kB more flash |
+
+The sizes of the `IN_IRAM` options are those of the ESP32-C6.
 
 A component that uses the codec selects what it needs (`select LC3_ENCODER`,
 ...). In a plain host build the macros `LC3_ENCODER` and `LC3_DECODER` default
@@ -190,7 +217,8 @@ Timings for 7.5 ms frames and the worst frame:
 ```
 sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
                         # with upstream, and test/noref.sh (build without the float paths)
-sh test_apps/build.sh   # ESP-IDF 5.5.6 or 6.1.1: esp32c6 builds of test_apps/c6_encode and c6_decode, IRAM placement check
+sh test_apps/build.sh   # ESP-IDF 5.5.6 or 6.1.1: test apps for the ESP32-C6, H2 and S3, IRAM placement and size limits
+sh test_apps/bench_qemu.sh   # the same ESP-IDF, with qemu-xtensa: output and instruction counts on an emulated ESP32-S3
 ```
 
 The perceptual evaluation is separate: `sh test/perceptual/run.sh` (needs only docker, not part of CI), see
