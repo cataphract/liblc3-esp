@@ -5,10 +5,11 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
 ## Commands
 
 * `sh test/run.sh`: host gate (gcc, git). Must pass before every commit.
-* `python test_apps/bench/bench.py check CHIP`, for each of esp32c3, esp32c6, esp32h2 and esp32s3: builds of all variants, code
-  placement and memory of the library; on the C3 and the S3 also the output, instructions per frame, heap and stack in
-  Espressif's QEMU. Needs ESP-IDF 5.5.6 or 6.1.1 in the environment (`. $IDF_PATH/export.sh`) and gcc; CI runs it with both,
-  each with its own baseline. Must pass before every commit. Never flashes.
+* `python test_apps/bench/bench.py build CHIP`, for each of esp32c3, esp32c6, esp32h2 and esp32s3: builds all variants and
+  checks code placement and memory of the library; runs nothing. `python test_apps/bench/bench.py qemu CHIP`, for esp32c3
+  and esp32s3: output, instructions per frame, heap and stack in Espressif's QEMU. They need ESP-IDF 5.5.6 or 6.1.1 in the
+  environment (`. $IDF_PATH/export.sh`) and gcc; CI runs them with both, each with its own baseline. Must pass before every
+  commit. Neither flashes a board.
 * `python test_apps/bench/bench.py board CHIP PORT`: the output, cycles, heap and stack on a board; the only script that
   flashes one, not in CI. Run it on an ESP32-S3 after a change in `xtensa/`.
 * The benchmark limits are +2 % for CPU, RAM and code in internal RAM, +5 % for flash, +8 % for the stack (docs/benchmarks.md). Update a
@@ -32,7 +33,7 @@ ESP-IDF component: liblc3 v1.1.3 plus a fast integer encoder and decoder. Read R
 * The fast encoder's bitstream changes only on purpose: compare the streams of `test/encode_dump.c` before and after.
 * If a per-frame function is renamed or split, update `linker.lf.in`, `linker_tns.lf.in` or `linker_ltpf.lf.in`
   (encoder) or `linker_dec.lf.in` (decoder) and
-  check that `test_apps/bench/bench.py check` passes: a stale entry silently moves the function to flash.
+  check that `test_apps/bench/bench.py build` passes: a stale entry silently moves the function to flash.
 * C files: public functions first, then helpers. Match the style of the file you edit; do not reformat.
 * Every FreeRTOS task is created with `xTaskCreatePinnedToCore`.
 * Report measured numbers (host gate output, `idf.py size-components`, board timings with the command used), never

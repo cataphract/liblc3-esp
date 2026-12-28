@@ -4,24 +4,34 @@
 lost, damaged and random frames. `test_apps/bench/bench.py` builds it, runs it and judges it, by the same steps for every chip:
 
     . $IDF_PATH/export.sh
-    python test_apps/bench/bench.py check esp32s3
-    python test_apps/bench/bench.py board esp32s3 /dev/serial/by-id/...
+    python test_apps/bench/bench.py build CHIP          # builds all variants; runs nothing
+    python test_apps/bench/bench.py qemu CHIP           # runs in Espressif's QEMU
+    python test_apps/bench/bench.py board CHIP PORT     # flashes a board and runs there
 
-| figure | limit | `check`, in CI | `board` |
-| --- | --- | --- | --- |
-| output | that of the C code on the host | C3, S3 | yes |
-| instructions per frame, mean and worst | +2 % | C3, S3 | |
-| cycles per frame, mean | +2 % | | yes |
-| heap, peak and stable use | +2 % | C3, S3 | yes |
-| stack | +8 % | C3, S3 | yes |
-| code of the library in internal RAM, its static RAM | +2 % | all chips and variants | |
-| flash of the library | +5 % | all chips and variants | |
-| placement of the code of every frame | as the options say | all chips and variants | |
+| | ESP32-C3 | ESP32-C6 | ESP32-H2 | ESP32-S3 |
+| --- | --- | --- | --- | --- |
+| `build`, in CI | yes | yes | yes | yes |
+| `qemu`, in CI | yes | no such machine | no such machine | yes |
+| `board`, by hand | yes | yes | yes | yes |
 
-The chips are the ESP32-C3, C6, H2 and S3. The C3 is there because Espressif's QEMU has no other RISC-V chip: its core has the
-instructions of the C6 and the H2 that the codec uses. The baselines are in `test_apps/bench/baseline/`, one for each
-chip and ESP-IDF version, and one for each chip that was run on a board. A figure fails when it is above its baseline by
-more than the limit. `--update` writes the measured figures to the baseline.
+| figure | limit | `build` | `qemu` | `board` |
+| --- | --- | --- | --- | --- |
+| output | that of the C code on the host | | yes | yes |
+| instructions per frame, mean and worst | +2 % | | yes | |
+| cycles per frame, mean | +2 % | | | yes |
+| heap, peak and stable use | +2 % | | yes | yes |
+| stack | +8 % | | yes | yes |
+| code of the library in internal RAM, its static RAM | +2 % | yes | | |
+| flash of the library | +5 % | yes | | |
+| placement of the code of every frame | as the options say | yes | | |
+
+CI runs no code of the ESP32-C6 and the ESP32-H2, as QEMU has neither. The ESP32-C3 stands for them: its core has the
+instructions of theirs that the codec uses, and the codec source is the same. What it cannot show: their speed, and
+whatever depends on their memory layout or on their ESP-IDF configuration. Run them on a board before a release.
+
+The baselines are in `test_apps/bench/baseline/`, one for each chip and command, and for `build` and `qemu` for each ESP-IDF
+version. A figure fails when it is above its baseline by more than the limit. `--update` writes the measured figures to
+the baseline.
 
 The variants: `default`; `iram`, with all code of every frame in internal RAM; `noltpf`, without
 `CONFIG_LC3_ENCODER_LTPF`; `encoder` and `decoder` alone; `float`, the float code of liblc3, for comparison on a board. QEMU

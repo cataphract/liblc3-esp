@@ -217,8 +217,9 @@ Timings for 7.5 ms frames and the worst frame:
 ```
 sh test/run.sh          # host gate (gcc, git): accuracy and quality of the fast paths, bit-exactness of mode 0
                         # with upstream, and test/noref.sh (build without the float paths)
-python test_apps/bench/bench.py check CHIP        # ESP-IDF 5.5.6 or 6.1.1; esp32c3, esp32c6, esp32h2, esp32s3: builds, code
-                                                  # placement, memory; output and instructions in QEMU (C3, S3)
+python test_apps/bench/bench.py build CHIP        # ESP-IDF 5.5.6 or 6.1.1; esp32c3, esp32c6, esp32h2, esp32s3: builds, code
+                                                  # placement, memory; runs nothing
+python test_apps/bench/bench.py qemu CHIP         # esp32c3, esp32s3: output, instructions and memory in Espressif's QEMU
 python test_apps/bench/bench.py board CHIP PORT   # output, cycles and memory on a board, which it flashes
 ```
 

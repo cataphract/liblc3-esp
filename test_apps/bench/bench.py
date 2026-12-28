@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Builds the app of this directory and judges the codec. Every chip gets the same steps.
+"""Builds the app of this directory and judges the codec, by the same steps for every chip.
 
-    bench.py check CHIP [--update]
-        Builds each variant (VARIANTS) with the warnings of the library as errors, and checks where the code of every frame
-        is placed and the memory that the library takes. If Espressif's QEMU has the chip, it also runs the variants of
-        EMULATED there: the output must be that of the C code on this machine, and the instructions per frame,
-        heap and stack are judged. Baseline: baseline/CHIP-idf<version>.json.
+    bench.py build CHIP [--update]
+        Builds every variant, with the warnings of the library as errors, and checks where the code of every frame is placed
+        and the memory that the library takes. Runs nothing. Baseline: baseline/CHIP-build-idf<version>.json.
+
+    bench.py qemu CHIP [--update]
+        Builds the variants of EMULATED and runs them in Espressif's QEMU, which has the esp32c3 and the esp32s3: the output
+        must be that of the C code on this machine; instructions per frame, heap and stack are judged.
+        Baseline: baseline/CHIP-qemu-idf<version>.json.
 
     bench.py board CHIP PORT [VARIANT] [--update]
         Builds a variant ("default" if not given), flashes it, bootloader and partition table included, and runs it on the
@@ -13,8 +16,8 @@
         variant only. The figures of the others are printed.
 
 A figure fails when it is above its baseline by more than LIMITS. --update writes the figures to the baseline instead.
-Needs the ESP-IDF environment (version 5.5.6 or 6.1.1 for the baselines of `check`) and gcc. BUILD_DIR: where the builds go,
-default build/ in this directory.
+Needs the ESP-IDF environment (version 5.5.6 or 6.1.1 for the baselines of `build` and `qemu`), and gcc for the last two.
+BUILD_DIR: where the builds go, default build/ in this directory.
 """
 import argparse
 import json
@@ -67,38 +70,51 @@ TIMEOUT_S = 600
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("check", "board"):
+    for name, chips in (("build", CHIPS), ("qemu", [c for c in CHIPS if CHIPS[c][2]]), ("board", CHIPS)):
         p = commands.add_parser(name)
-        p.add_argument("chip", choices=CHIPS)
+        p.add_argument("chip", choices=list(chips))
         if name == "board":
             p.add_argument("port")
-            p.add_argument("variant", nargs="?", default="default", choices=VARIANTS)
+            p.add_argument("variant", nargs="?", default="default", choices=list(VARIANTS))
         p.add_argument("--update", action="store_true")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)
-    failures = check(args.chip, args.update) if args.command == "check" else \
-        board(args.chip, args.port, args.variant, args.update)
-    print("RESULT: " + (f"FAIL ({failures})" if failures else "PASS"))
+    if args.command == "build":
+        done, failures = "built, not run", build_all(args.chip, args.update)
+    elif args.command == "qemu":
+        done, failures = "run in QEMU", run_in_qemu(args.chip, args.update)
+    else:
+        done, failures = "run on the board", run_on_board(args.chip, args.port, args.variant, args.update)
+    print(f"RESULT, {args.chip} {done}: " + (f"FAIL ({failures})" if failures else "PASS"))
     return 1 if failures else 0
 
 
-def check(chip, update):
+def build_all(chip, update):
     failures, figures = 0, {}
     for variant in VARIANTS:
         directory = build(chip, variant)
         failures += check_placement(chip, variant, directory)
         figures[variant] = library_sizes(os.path.join(directory, "bench.map"))
-        if CHIPS[chip][2] and variant in EMULATED:
-            scale, lines = emulate(chip, directory)
-            failures += check_output(lines, variant)
-            for case, r in recordings(lines).items():
-                figures[f"{variant} {case}"] = {"instructions, mean": round(r["mean"] * scale),
-                                                "instructions, worst": round(r["worst"] * scale), **memory(r)}
-    return failures + judge(figures, f"{chip}-idf{os.environ['ESP_IDF_VERSION']}", update)
+    return failures + judge(figures, f"{chip}-build-idf{os.environ['ESP_IDF_VERSION']}", update)
 
 
-def board(chip, port, variant, update):
-    lines = flash_and_run(chip, port, build(chip, variant))
+def run_in_qemu(chip, update):
+    failures, figures = 0, {}
+    for variant in EMULATED:
+        directory = build(chip, variant)
+        print(f"{chip}, {variant}: running in {CHIPS[chip][2]}")
+        scale, lines = emulate(chip, directory)
+        failures += check_output(lines, variant)
+        for case, r in recordings(lines).items():
+            figures[f"{variant} {case}"] = {"instructions, mean": round(r["mean"] * scale),
+                                            "instructions, worst": round(r["worst"] * scale), **memory(r)}
+    return failures + judge(figures, f"{chip}-qemu-idf{os.environ['ESP_IDF_VERSION']}", update)
+
+
+def run_on_board(chip, port, variant, update):
+    directory = build(chip, variant)
+    print(f"{chip}, {variant}: flashing and running on the board at {port}")
+    lines = flash_and_run(chip, port, directory)
     failures = 0 if variant == "float" else check_output(lines, variant)
     figures = {case: {"cycles, mean": r["mean"], **memory(r)} for case, r in recordings(lines).items()}
     for case, r in recordings(lines).items():
@@ -117,7 +133,7 @@ def build(chip, variant):
         defaults.append(os.path.join(APP, "sdkconfig." + variant))
     if os.path.exists(config):
         os.remove(config)   # made anew, so that the files above always apply
-    print(f"---- {chip}, {variant}")
+    print(f"{chip}, {variant}: building")
     idf = ["idf.py", "-C", APP, "-B", directory, "-D", "SDKCONFIG=" + config, "-D", "SDKCONFIG_DEFAULTS=" + ";".join(defaults)]
     for step in (["set-target", chip], ["build"]):
         r = subprocess.run(idf + step, env={**os.environ, "LC3_WERROR": "1", "IDF_CCACHE_ENABLE": "1"},
@@ -135,13 +151,15 @@ def check_placement(chip, variant, directory):
         address, _, name = line.rpartition(" ")
         symbols.setdefault(name, []).append(address[:8])
 
-    failures = 0
+    failures = checked = 0
     for parts, where, prefixes in zip(VARIANTS[variant], ("internal RAM", "flash"), (ram, (FLASH,))):
         for part in parts:
             for name in CODE[part] + (VECTOR_CODE[part] if toolchain == XTENSA else []):
+                checked += 1
                 if not any(a.startswith(prefixes) for a in symbols.get(name, [])):
                     print(f"{name} is not in {where}: {symbols.get(name, 'not found')}  FAIL")
                     failures += 1
+    print(f"{chip}, {variant}: {checked - failures} of {checked} functions are in internal RAM or flash as the options say")
     return failures
 
 
@@ -264,7 +282,7 @@ def check_output(lines, variant):
             print(line + ("  FAIL" if bad else ""))
             failures += bad
     if not failures:
-        print(f"the output of {len(want)} cases is that of the C code")
+        print(f"the output of {len(want)} cases is that of the C code on this machine")
     return failures
 
 
@@ -278,6 +296,7 @@ def judge(figures, name, update):
     with open(path) as f:
         base = json.load(f)
     failures = 0
+    print(f"against {os.path.relpath(path, ROOT)}:")
     print(f"{'':26s} {'figure':20s} {'baseline':>9s} {'now':>9s} {'change':>8s} {'limit':>6s}")
     for case in list(base) + [c for c in figures if c not in base]:
         b, n = base.get(case, {}), figures.get(case, {})

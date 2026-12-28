@@ -1,5 +1,4 @@
 {
- "default": {"iram": 25638, "ram": 10217, "flash": 100928},
  "default enc48s_music": {"instructions, mean": 178125, "instructions, worst": 214162, "stack": 3604, "heap, peak": 9768, "heap, stable": 8164},
  "default enc48s_speech": {"instructions, mean": 181231, "instructions, worst": 222850, "stack": 3604, "heap, peak": 8164, "heap, stable": 8164},
  "default enc48s_75_music": {"instructions, mean": 148300, "instructions, worst": 183712, "stack": 3588, "heap, peak": 13736, "heap, stable": 12452},
@@ -17,8 +16,6 @@
  "default dec16m_speech": {"instructions, mean": 33075, "instructions, worst": 50775, "stack": 3236, "heap, peak": 34552, "heap, stable": 34552},
  "default dec16m_75_speech": {"instructions, mean": 26506, "instructions, worst": 41144, "stack": 3236, "heap, peak": 35228, "heap, stable": 35228},
  "default dec8m_speech": {"instructions, mean": 19619, "instructions, worst": 29350, "stack": 3236, "heap, peak": 34448, "heap, stable": 34448},
- "iram": {"iram": 41057, "ram": 10229, "flash": 100864},
- "noltpf": {"iram": 25221, "ram": 10217, "flash": 96367},
  "noltpf enc48s_music": {"instructions, mean": 177649, "instructions, worst": 213861, "stack": 3604, "heap, peak": 8296, "heap, stable": 6692},
  "noltpf enc48s_speech": {"instructions, mean": 180630, "instructions, worst": 222255, "stack": 3604, "heap, peak": 6692, "heap, stable": 6692},
  "noltpf enc48s_75_music": {"instructions, mean": 147730, "instructions, worst": 182549, "stack": 3588, "heap, peak": 12300, "heap, stable": 11016},
@@ -35,8 +32,5 @@
  "noltpf dec24m_speech": {"instructions, mean": 49037, "instructions, worst": 76093, "stack": 3236, "heap, peak": 35064, "heap, stable": 35064},
  "noltpf dec16m_speech": {"instructions, mean": 33075, "instructions, worst": 50775, "stack": 3236, "heap, peak": 34588, "heap, stable": 34588},
  "noltpf dec16m_75_speech": {"instructions, mean": 26506, "instructions, worst": 41137, "stack": 3236, "heap, peak": 35248, "heap, stable": 35248},
- "noltpf dec8m_speech": {"instructions, mean": 19619, "instructions, worst": 29356, "stack": 3236, "heap, peak": 34468, "heap, stable": 34468},
- "encoder": {"iram": 24996, "ram": 10213, "flash": 83104},
- "decoder": {"iram": 0, "ram": 116, "flash": 65178},
- "float": {"iram": 26152, "ram": 12681, "flash": 141616}
+ "noltpf dec8m_speech": {"instructions, mean": 19619, "instructions, worst": 29356, "stack": 3236, "heap, peak": 34468, "heap, stable": 34468}
 }
