@@ -1,6 +1,7 @@
 name: ci
 on:
   push:
+    branches: [master]   # a branch is tested by its pull request
   pull_request:
 
 jobs:
